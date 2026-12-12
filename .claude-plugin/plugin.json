@@ -1,0 +1,21 @@
+{
+  "name": "usage-dashboard",
+  "version": "0.1.0",
+  "description": "Claude dashboard: prompt-cache countdown with re-write cost, per-prompt token and cost summary, a token line under every tool call, and a weekly-limit bar split by project.",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "ledgerFile": {
+      "type": "string",
+      "title": "Weekly ledger file",
+      "description": "Absolute path of a JSON file shared by all chats, so the weekly-limit split adds up across them. Leave empty to use the plugin store instead.",
+      "default": ""
+    },
+    "projectsRoot": {
+      "type": "string",
+      "title": "Projects folder",
+      "description": "Folder whose direct sub-folders are your projects. Leave empty to name each project after the folder the chat runs in.",
+      "default": ""
+    }
+  }
+}
