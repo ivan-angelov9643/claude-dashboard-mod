@@ -48,7 +48,8 @@ export const untilOf = (iso: string | undefined) => {
   return `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-export const pct = (x: number) => `${(Math.round(x * 10) / 10).toFixed(1)}%`
+// Whole percent: the meter itself is only read to the nearest point.
+export const pct = (x: number) => `${Math.round(x)}%`
 
 export const dayOf = (ms: number) => {
   const d = new Date(ms)
@@ -350,7 +351,7 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
         return meter('💰', `${money}/$${Math.round(cap)}`, day.usd / cap, 'day cost')
       }
       case 'weekly':
-        return isLive ? weekly($, e, meter) : meter('📅', 'Fri 16:00 42.0%', 0.42, 'weekly limit')
+        return isLive ? weekly($, e, meter) : meter('📅', 'Fri 16:00 42%', 0.42, 'weekly limit')
     }
   }
   return { widget, press }

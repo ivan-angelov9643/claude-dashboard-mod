@@ -24,7 +24,7 @@ A ⚙ at the end of the first line opens the layout editor.
 - **Last prompt**: `🔁 6 · 💬 3.2k · 🔧 41k · 💰 $0.21` (model steps, output tokens, tokens tools returned, cost).
 - **Project**: `📁 <folder>`, a link to open the folder.
 - **Hint**: `session $4.10 · cache saved $1.20`, shown on a click of the cache timer, or always when placed in a line.
-- **Weekly**: `📅 Fri 16:00 42.0%` (the weekday and time the limit resets) and a bar, in the context's style and level colours. Subscription accounts only (the limit comes from the plan's rate limits); on API-key or gateway use it is hidden, and the day cost covers it. Off in every preset.
+- **Weekly**: `📅 Fri 16:00 42%` (the weekday and time the limit resets) and a bar, in the context's style and level colours. Subscription accounts only (the limit comes from the plan's rate limits); on API-key or gateway use it is hidden, and the day cost covers it. Off in every preset.
 - **Day cost**: `💰 $39.60/$49`, what the AI gateway has billed today across all your sessions, with a bar like the context's, in the same level colours (green under 60% of the daily cap, yellow from 60%, orange from 80%, red from 90%). With no cap, just the green amount. Drawn only when `ANTHROPIC_BASE_URL` points at the gateway (port 4000); the gateway is asked at most once a minute. On in Full (second row), off in Compact and Minimal.
 
 **Presets**: Full (above), Compact (rows 1 and 2), Minimal (cache timer, context, agents), and Custom. Any edit switches to Custom. The choice is kept across sessions.

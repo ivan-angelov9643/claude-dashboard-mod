@@ -414,7 +414,7 @@ test('an OFF widget is drawn as the band draws it, struck through and dim; one w
     expect((await chipOf(ui, 'agents'))?.props.strikethrough).toBe(true)
     expect((await chipOf(ui, 'agents'))?.text).toMatch(/^🤖 0▶ 0! 0✓ 0✗$/)
     expect((await chipOf(ui, 'weekly'))).toMatchObject({ props: { strikethrough: true } })
-    expect((await chipOf(ui, 'weekly'))?.text).toMatch(/^📅 Fri 16:00 42\.0% /)
+    expect((await chipOf(ui, 'weekly'))?.text).toMatch(/^📅 Fri 16:00 42% /)
     expect((await chipOf(ui, 'dayCost'))?.text).toMatch(/^💰 \$18\.40\/\$25 /)
     // The widget that is on is not struck through.
     expect((await chipOf(ui, 'cacheTimer'))?.props.strikethrough).toBe(false)

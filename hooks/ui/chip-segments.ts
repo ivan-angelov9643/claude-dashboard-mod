@@ -113,7 +113,7 @@ export function sampleOf(id: WidgetId, surface: string): Segment[] {
       )
       return [
         { text: '📅 ' },
-        { text: 'Fri 16:00 42.0%', color: levelColor(share) },
+        { text: 'Fri 16:00 42%', color: levelColor(share) },
         { text: ' ' },
         ...bar.map(run => ({
           text: run.text,
