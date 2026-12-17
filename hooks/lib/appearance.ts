@@ -22,6 +22,17 @@ let isThemeLight = false
  * force there (the saved one, or the settings pane's draft). On Auto a change of Claude Code's theme redraws the app.
  */
 export async function applyAppearance($: EngineInterface, appearance: Appearance): Promise<void> {
+  // A colour is never worth a band that does not draw: any failure here leaves the set as it was.
+  try {
+    await refresh($, appearance)
+  } catch {
+    return
+  }
+  const next = resolveScheme(appearance, theme)
+  if (next !== getScheme()) setScheme(next)
+}
+
+async function refresh($: EngineInterface, appearance: Appearance): Promise<void> {
   if (appearance === 'auto') {
     const now = await $.clock.now().catch(() => Date.now())
     if (now - checkedAt >= CHECK_MS || now < checkedAt) {
@@ -35,6 +46,4 @@ export async function applyAppearance($: EngineInterface, appearance: Appearance
       }
     }
   }
-  const next = resolveScheme(appearance, theme)
-  if (next !== getScheme()) setScheme(next)
 }

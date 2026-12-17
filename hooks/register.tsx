@@ -134,6 +134,9 @@ type Open = {
   ids: string[]
 }
 
+// `session.start` fires again on a reload or an enable: the old tick is stopped first, so ticks never pile up.
+let stopTick: (() => void) | undefined
+
 export const register: Register = (on, options) => {
   ledgerFile = String(options.ledgerFile ?? '').trim()
   const root = String(options.projectsRoot ?? '').trim().replace(/\\/g, '/').toLowerCase()
@@ -145,7 +148,8 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     // The tick refreshes the list, toasts what changed (a stuck agent included) and redraws.
-    $.clock.every(1000, async () => {
+    stopTick?.()
+    const tick = $.clock.every(1000, async () => {
       const list = await $.agent.list().catch(() => [])
       if (list.length > 0) {
         const now = await $.clock.now()
@@ -155,6 +159,7 @@ export const register: Register = (on, options) => {
       await refreshDayCost($).catch(() => undefined)
       $.ui.invalidate('ui.render')
     })
+    stopTick = typeof tick === 'function' ? tick : undefined
     // The tool first: every subagent is told to call it. Each command has its own catch, so
     // one the engine refuses cannot stop the rest of this hook.
     await $.tool.register({
@@ -171,7 +176,7 @@ export const register: Register = (on, options) => {
       },
       isDeferred: false,
       isReadOnly: true,
-    })
+    }).catch(() => undefined)
     await $.command
       .register({ name: 'weekly', description: 'Weekly limit used, split by project, model / effort and day' })
       .catch(() => undefined)
@@ -280,6 +285,7 @@ export const register: Register = (on, options) => {
     )
     // Seeded so a fast agent still alerts: an agent missing from this map is only a baseline.
     await update($, agentStates, s => ({ ...s, [id]: 'running' as const }))
+    $.ui.invalidate('ui.render')
     return r
   })
 
