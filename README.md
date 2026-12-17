@@ -52,6 +52,12 @@ Each alert can be turned off in `/dash`.
 
 **Stopping**: there is no hard stop yet. The dim **■** button sends the agent a message asking it to stop and report what it has. It is offered for running background agents and teammates. Foreground agents and chat sessions cannot be stopped from the dashboard.
 
+## Colours and the light theme
+
+Every colour comes from one file, `hooks/lib/palette.ts`, which holds two sets: **dark** (the original look, and the default) and **light**. The light set keeps each colour's hue and deepens it (Tailwind 600-700 steps) so text reads at 4.5:1 or better on a white page and on the pale glass card, meter fills and borders at 3:1; the card turns near white and the empty bar track a light grey. `hooks/lib/palette.test.ts` checks every pair, and no other source file may hold a colour literal.
+
+Nothing chooses the light set yet: drawing code reads `pal()`, and `setScheme('light' | 'dark')` swaps the set for the next draw. See [ROADMAP.md](ROADMAP.md) for how the switch could work.
+
 ## How the numbers are made
 
 - Prices are API list prices per million tokens, with the per-model cache multipliers, copied from the public Anthropic pricing page (see `PRICES` in `hooks/lib/price.ts`). A model that is not in the table shows tokens only. **Prices change: check them before trusting a dollar figure.**

@@ -1,3 +1,4 @@
+import { pal } from '../lib/palette'
 import { effortLabel, k, levelColor, modelLabel, usd } from '../lib/format'
 import type { WidgetId } from '../lib/settings'
 import { barRuns, tally } from './look'
@@ -35,9 +36,9 @@ const dot: Segment = { text: ' · ', dim: true }
 export function sampleOf(id: WidgetId, surface: string): Segment[] {
   switch (id) {
     case 'cacheTimer':
-      return [{ text: '🧊 cold', color: '#94a3b8' }]
+      return [{ text: '🧊 cold', color: pal().cold }]
     case 'cachePrice':
-      return [{ text: '$0.52 → ', dim: true }, { text: '$0.05', color: '#4ade80', bold: true }]
+      return [{ text: '$0.52 → ', dim: true }, { text: '$0.05', color: pal().saved, bold: true }]
     case 'ctx': {
       const cellCount = surface === 'terminal' ? 6 : 10
       const share = 0.4
@@ -82,7 +83,7 @@ export function sampleOf(id: WidgetId, surface: string): Segment[] {
     case 'project':
       return [{ text: '📁 my-project' }]
     case 'hint':
-      return [{ text: 'session ', dim: true }, { text: usd(1.2) }, { text: ' · cache saved ', dim: true }, { text: usd(0.4), color: '#4ade80' }]
+      return [{ text: 'session ', dim: true }, { text: usd(1.2) }, { text: ' · cache saved ', dim: true }, { text: usd(0.4), color: pal().saved }]
     case 'dayCost': {
       const cellCount = surface === 'terminal' ? 6 : 10
       const share = 18.4 / 25

@@ -6,9 +6,10 @@ import type { AgentRec, AgentState, Agents, PromptGroup, TreeItem } from '../lib
 import { DESKTOP_BARS, fitRow } from '../lib/fit'
 import type { Widths } from '../lib/fit'
 import { cells, clock, effortLabel, fit, k, mmss, modelLabel, usd } from '../lib/format'
+import { pal } from '../lib/palette'
 import { normalizeSettings } from '../lib/settings'
 import type { Settings } from '../lib/settings'
-import { ACCENT, barColor, barRuns, barSvg, frame, stateEmoji, tally } from './look'
+import { accent, barColor, barRuns, barSvg, frame, stateEmoji, tally } from './look'
 
 // The same keys register.tsx writes.
 const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
@@ -334,7 +335,7 @@ export async function renderAgentsPane($: EngineInterface, e: RenderInput<'Pane'
         <Box>
           <Box flexGrow={1} flexShrink={1} minWidth={0} gap={1}>
             <Text dimColor>{isShut ? '▸' : '▾'}</Text>
-            <Text color={ACCENT} wrap="truncate-end">{fit(`💬 ${oneLine(text)}`, Math.max(3, e.props.bodyColumns - cells(sum) - 3))}</Text>
+            <Text color={accent()} wrap="truncate-end">{fit(`💬 ${oneLine(text)}`, Math.max(3, e.props.bodyColumns - cells(sum) - 3))}</Text>
           </Box>
           <Box flexShrink={0} marginLeft={1}>
             <Text>
@@ -354,7 +355,7 @@ export async function renderAgentsPane($: EngineInterface, e: RenderInput<'Pane'
   // The terminal's options are words: the chosen one in the accent and bold, as the settings draw them.
   const option = (key: string, label: string, isOn: boolean, onPress: () => unknown) => (
     <Button key={key} plain label={label} onPress={onPress}>
-      <Text color={isOn ? ACCENT : undefined} bold={isOn}>{label}</Text>
+      <Text color={isOn ? accent() : undefined} bold={isOn}>{label}</Text>
     </Button>
   )
   // A caption, then the options of one set, on one line.
@@ -366,7 +367,7 @@ export async function renderAgentsPane($: EngineInterface, e: RenderInput<'Pane'
   )
   return (
     <Box flexDirection="column">
-      <Box key="frame" flexDirection="column" borderStyle="round" borderColor="#475569" paddingX={1}>
+      <Box key="frame" flexDirection="column" borderStyle="round" borderColor={pal().edge} paddingX={1}>
         {optionRow(
           'filter',
           'FILTER',

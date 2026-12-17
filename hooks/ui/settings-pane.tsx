@@ -8,7 +8,8 @@ import { bandWidgets, sepOf } from './band'
 import { sampleOf, segmentsOf } from './chip-segments'
 import type { Segment } from './chip-segments'
 import { cells, effortLabel, k, mmss, modelLabel, usd } from '../lib/format'
-import { ACCENT, barColor, barRuns, barSvg, frame } from './look'
+import { pal } from '../lib/palette'
+import { accent, barColor, barRuns, barSvg, frame } from './look'
 
 const tabAtom = atom({ plugin: 'usage-dashboard', key: 'settingsTab' } as const, 'band')
 const pickedAtom = atom({ plugin: 'usage-dashboard', key: 'pickedWidget' } as const, null)
@@ -163,7 +164,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   // Options are never dim: dim is for captions.
   const choice = (key: string, label: string, isOn: boolean, onPress: () => unknown, isCheck = false) => (
       <Button key={key} plain label={label} onPress={onPress}>
-        <Text color={isOn ? ACCENT : undefined} bold={isOn}>
+        <Text color={isOn ? accent() : undefined} bold={isOn}>
           {isCheck ? `${isOn ? '[x]' : '[ ]'} ${label}` : label}
         </Text>
       </Button>
@@ -177,7 +178,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   )
   // One rounded box holding captioned rows: the caption, then its options, on one line.
   const box = (key: string, rows: [string, string, JSX.Element[]][]) => (
-    <Box key={key} flexDirection="column" borderStyle="round" borderColor="#475569" paddingX={1}>
+    <Box key={key} flexDirection="column" borderStyle="round" borderColor={pal().edge} paddingX={1}>
       {rows.map(([rowKey, caption, body]) => (
         <Box key={rowKey} columnGap={2} flexWrap="wrap">
           <Text dimColor>{caption}</Text>
@@ -221,12 +222,12 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
     const segments = isSample ? sampleOf(id, e.surface) : segmentsOf(live)
     const title = nameOf(id)
     if (Client) {
-      return <Client key={`w-${id}`} module="./settings-chip.tsx" props={{ title, isOn, isPicked, isSample, segments, width: widthOf(title, segments) }} />
+      return <Client key={`w-${id}`} module="./settings-chip.tsx" props={{ title, isOn, isPicked, isSample, segments, width: widthOf(title, segments), pickedBg: pal().picked }} />
     }
     const pick = () => void update($, pickedAtom, p => (p === id ? null : id))
     return (
       <Button key={`w-${id}`} plain label={title} onPress={pick}>
-        <Box flexDirection="column" paddingX={1} backgroundColor={isPicked ? '#3a3a3a' : undefined}>
+        <Box flexDirection="column" paddingX={1} backgroundColor={isPicked ? pal().picked : undefined}>
           <Text wrap="truncate-end" dimColor>
             {isPicked ? '▸ ' : ''}
             {title.toUpperCase()}
@@ -241,7 +242,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   // a chip moved to another line keeps its region, and with it the keys.
   const rule = (key: string) => (
     <Box key={key} width="100%" height={1} overflow="hidden">
-      <Text color="#334155" wrap="clip">
+      <Text color={pal().rule} wrap="clip">
         {'─'.repeat(300)}
       </Text>
     </Box>
@@ -253,7 +254,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
       for (const slot of row) parts.push(await chip(slot.id))
     }
     return (
-      <Box key="board" flexDirection="row" flexWrap="wrap" columnGap={0} borderStyle="round" borderColor="#475569">
+      <Box key="board" flexDirection="row" flexWrap="wrap" columnGap={0} borderStyle="round" borderColor={pal().edge}>
         {parts}
       </Box>
     )
@@ -262,7 +263,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   // A key as a small cap, then what it does.
   const cap = (key: string, keys: string, what: string) => (
     <Box key={key} gap={1}>
-      <Text backgroundColor="#3a3a3a" color="#e2e8f0" bold>{` ${keys} `}</Text>
+      <Text backgroundColor={pal().keycap} color={pal().keycapText} bold>{` ${keys} `}</Text>
       <Text dimColor>{what}</Text>
     </Box>
   )
@@ -278,7 +279,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   const describe = (name: string | null, help: string) =>
     name === null ? null : (
       <Text key="what" dimColor>
-        <Text color={ACCENT} bold>{`${name}: `}</Text>
+        <Text color={accent()} bold>{`${name}: `}</Text>
         {help}
       </Text>
     )
@@ -404,7 +405,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
         const isPicked = pickedField === f
         return (
           <Button key={`f-${f}`} plain label={title} onPress={() => void update($, pickedFieldAtom, () => f)}>
-            <Box flexDirection="column" paddingX={1} width={widthOf(title, segments)} backgroundColor={isPicked ? '#3a3a3a' : undefined}>
+            <Box flexDirection="column" paddingX={1} width={widthOf(title, segments)} backgroundColor={isPicked ? pal().picked : undefined}>
               <Text dimColor>{`${isPicked ? '▸ ' : ''}${title.toUpperCase()}`}</Text>
               <Box>
                 <Svg source={barSvg([true, true, true, false, false, false, false, false], barColor('running'))} alt="progress" />
@@ -424,6 +425,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
             isSample: false,
             segments,
             width: widthOf(title, segments),
+            pickedBg: pal().picked,
           }}
         />
       ) : (
@@ -444,7 +446,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
       ],
     ]),
     <Box key="config" flexDirection="column">
-      <Box key="board" flexDirection="row" flexWrap="wrap" columnGap={0} borderStyle="round" borderColor="#475569">
+      <Box key="board" flexDirection="row" flexWrap="wrap" columnGap={0} borderStyle="round" borderColor={pal().edge}>
         {fieldChips()}
       </Box>
     </Box>,
@@ -476,11 +478,11 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
 
   // Edits stay in the draft until Save writes them; Cancel throws them away.
   // The pointer lights the word, not the cap; a click keeps nothing.
-  const LIT = { backgroundColor: ACCENT, color: '#0b1220', dimColor: false }
+  const LIT = { backgroundColor: pal().accent, color: pal().onAccent, dimColor: false }
   const keyCap = (key: string, keys: string, what: string, onPress: () => void) => (
     <Button key={key} label={what} plain onPress={onPress}>
       <Box key={`${key}-box`} gap={1}>
-        <Text backgroundColor="#3a3a3a" color="#e2e8f0" bold>{` ${keys} `}</Text>
+        <Text backgroundColor={pal().keycap} color={pal().keycapText} bold>{` ${keys} `}</Text>
         <Text dimColor hover={LIT}>{what}</Text>
       </Box>
     </Button>
@@ -489,7 +491,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
     <Box key="actions" columnGap={2} flexWrap="wrap">
       {keyCap('save', 'S', 'Save', () => void saveDraft($))}
       {keyCap('cancel', 'C', 'Cancel', () => void discardDraft($))}
-      {isDirty ? <Text color="#facc15">● Unsaved changes</Text> : null}
+      {isDirty ? <Text color={pal().levelWarn}>● Unsaved changes</Text> : null}
     </Box>
   )
 
@@ -500,7 +502,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
         {TABS.map(([id, label]) => (
           <Button key={`tab-${id}`} plain label={label} onPress={() => void update($, tabAtom, () => id)}>
             {tab === id ? (
-              <Text backgroundColor={ACCENT} color="#0b1220" bold>{` ${label} `}</Text>
+              <Text backgroundColor={pal().accent} color={pal().onAccent} bold>{` ${label} `}</Text>
             ) : (
               <Text dimColor>{` ${label} `}</Text>
             )}

@@ -1,3 +1,5 @@
+import { pal } from './palette'
+
 // 1250 -> '1.3k', 12000 -> '12k', 1250000 -> '1.3M'; what would round to 1000k shows as 1M.
 export const k = (n: number) => {
   if (n >= 999_500) {
@@ -72,7 +74,6 @@ export const padTo = (s: string, w: number, align: 'left' | 'right') => {
 }
 
 export type ModelKey = 'opus' | 'sonnet' | 'haiku'
-const MODEL_COLOR: Record<ModelKey, string> = { opus: '#e8a14a', sonnet: '#a78bfa', haiku: '#4ec37a' }
 
 // 'claude-sonnet-5-5' -> { name: 'Sonnet 5.5', color }; an unknown id keeps its own name.
 export const modelLabel = (model: string): { name: string; color?: string } => {
@@ -80,16 +81,16 @@ export const modelLabel = (model: string): { name: string; color?: string } => {
   if (!m) return { name: model }
   const family = m[1] as string
   const name = `${family.charAt(0).toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`
-  return family in MODEL_COLOR ? { name, color: MODEL_COLOR[family as ModelKey] } : { name }
+  return family === 'opus' || family === 'sonnet' || family === 'haiku' ? { name, color: pal()[family as ModelKey] } : { name }
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-const EFFORT: Record<Effort, { short: string; long: string; color?: string; bold: boolean }> = {
-  low: { short: 'Low', long: 'Low', color: '#7cc0ff', bold: false },
+const EFFORT: Record<Effort, { short: string; long: string; color?: 'effortLow' | 'effortHigh' | 'effortMax'; bold: boolean }> = {
+  low: { short: 'Low', long: 'Low', color: 'effortLow', bold: false },
   medium: { short: 'Med', long: 'Medium', bold: false },
-  high: { short: 'High', long: 'High', color: '#f472b6', bold: true },
-  xhigh: { short: 'XHi', long: 'XHigh', color: '#f472b6', bold: true },
-  max: { short: 'Max', long: 'Max', color: '#f85149', bold: true },
+  high: { short: 'High', long: 'High', color: 'effortHigh', bold: true },
+  xhigh: { short: 'XHi', long: 'XHigh', color: 'effortHigh', bold: true },
+  max: { short: 'Max', long: 'Max', color: 'effortMax', bold: true },
 }
 
 export const effortLabel = (
@@ -99,9 +100,9 @@ export const effortLabel = (
   if (!e) return { text: '', bold: false }
   const d = EFFORT[e as Effort]
   if (!d) return { text: e, bold: false }
-  return { text: short ? d.short : d.long, ...(d.color ? { color: d.color } : {}), bold: d.bold }
+  return { text: short ? d.short : d.long, ...(d.color ? { color: pal()[d.color] } : {}), bold: d.bold }
 }
 
 // Context fill (0..1): four tiers, green below 60%.
 export const levelColor = (p: number) =>
-  p >= 0.9 ? '#f85149' : p >= 0.8 ? '#fb923c' : p >= 0.6 ? '#facc15' : '#4ade80'
+  p >= 0.9 ? pal().levelCrit : p >= 0.8 ? pal().levelHigh : p >= 0.6 ? pal().levelWarn : pal().levelOk

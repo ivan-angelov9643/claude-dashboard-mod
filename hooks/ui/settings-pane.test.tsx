@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 import type { Engine, Mounted } from 'claude-code/testing'
 
 import { PRESETS } from '../lib/settings'
-import { TRACK_TERMINAL, barColor } from './look'
+import { trackTerminal, barColor } from './look'
 
 const PANE = {
   plugin: 'usage-dashboard',
@@ -764,7 +764,7 @@ test('the agent_progress tool is registered and sets the calling agent\'s plan',
   })
   // ▰▱ glyphs on the terminal: a share of the 16 cells filled, then the track.
   const runs = ((await ui.find({ key: 'bar-a1' }))?.children ?? []) as { props: { color?: string }; children: string[] }[]
-  expect(runs.map(r => r.props.color)).toEqual([barColor('running'), TRACK_TERMINAL])
+  expect(runs.map(r => r.props.color)).toEqual([barColor('running'), trackTerminal()])
   expect(runs.map(r => r.children.join(''))).toEqual(['▰▰▰▰▰▰', '▱▱▱▱▱▱▱▱▱▱'])
   expect(await ui.find({ key: 'count-a1' })).toBeUndefined()
   await ui.unmount()

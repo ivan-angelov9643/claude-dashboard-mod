@@ -4,7 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import { mergeList } from '../lib/agents'
 import type { AgentRec, Agents } from '../lib/agents'
 import { cells } from '../lib/format'
-import { CELL_PX, TRACK, TRACK_TERMINAL, barColor } from './look'
+import { CELL_PX, track, trackTerminal, barColor } from './look'
 
 const PANE = {
   plugin: 'usage-dashboard',
@@ -106,7 +106,7 @@ test('rows show model, effort and plan, and the effort cells line up', async ($,
     // thin rounded Svg bar: a track and a filled run on it. A 16-cell bar at this width, a third full.
     if (surface === 'terminal') {
       const runs = ((await ui.find({ key: 'bar-s1' }))?.children ?? []) as { props: { color?: string }; children: string[] }[]
-      expect(runs.map(r => r.props.color)).toEqual([barColor('running'), TRACK_TERMINAL])
+      expect(runs.map(r => r.props.color)).toEqual([barColor('running'), trackTerminal()])
       expect(runs.map(r => r.children.join(''))).toEqual(['▰▰▰▰▰', '▱▱▱▱▱▱▱▱▱▱▱'])
     } else {
       const svg = ((await ui.find({ key: 'bar-s1' }))?.children?.[0] as { type: string; props: { source: string } }) ?? undefined
@@ -115,7 +115,7 @@ test('rows show model, effort and plan, and the effort cells line up', async ($,
       expect(svg.props.source).toContain(`rx="2"`)
       expect(svg.props.source.match(/<rect /g)).toHaveLength(2)
       expect(svg.props.source).toContain(`width="${7 * CELL_PX}" height="4" rx="2" fill="${barColor('running')}"`)
-      expect(svg.props.source).toContain(`fill="${TRACK}"`)
+      expect(svg.props.source).toContain(`fill="${track()}"`)
     }
     expect(await barOn(ui, 's1')).toBe(surface === 'terminal' ? '#####...........' : '#######.............')
     // The next figure never sits on the bar: a real space follows it.
@@ -140,7 +140,7 @@ const barOn = async (ui: { find: (q: { key: string }) => Promise<{ children: unk
     const total = Number(/<svg [^>]*width="(\d+)"/.exec(source)?.[1]) / CELL_PX
     const on = Array.from({ length: total }, () => '.')
     for (const m of source.matchAll(/<rect x="(\d+)" y="\d+" width="(\d+)" height="4" rx="2" fill="([^"]+)"/g)) {
-      if (m[3] === TRACK) continue
+      if (m[3] === track()) continue
       for (let i = Number(m[1]) / CELL_PX; i < (Number(m[1]) + Number(m[2])) / CELL_PX; i++) on[i] = '#'
     }
     return on.join('')

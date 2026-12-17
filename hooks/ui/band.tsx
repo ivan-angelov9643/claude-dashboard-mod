@@ -5,6 +5,7 @@ import { counts, recentAgents } from '../lib/agents'
 import { cacheView } from '../lib/cache'
 import { cells, effortLabel, fit, fitPair, k, levelColor, modelLabel, usd } from '../lib/format'
 import { fetchDay, isGateway } from '../lib/gateway'
+import { pal } from '../lib/palette'
 import { priceOf } from '../lib/price'
 import { readSeen } from '../lib/seen'
 import { bandLines, normalizeSettings } from '../lib/settings'
@@ -27,12 +28,8 @@ const lastEffort = atom({ plugin: 'usage-dashboard', key: 'lastEffort' } as cons
 // The gateway's figure for today and when it was asked; refreshDayCost fills it, drawing only reads it.
 const dayCost = atom({ plugin: 'usage-dashboard', key: 'dayCost' } as const, null)
 const DAY_COST_MS = 60_000
-const GREEN = '#87d787'
 
 // Segment colours, by a project's place in the alphabetical list, so they stay put.
-const PALETTE = ['#4f9cf9', '#f5a524', '#17c964', '#f31260', '#a78bfa', '#22d3ee', '#f472b6', '#a3e635']
-const OTHER = '#6b7280'
-const FREE = '#3f3f46'
 const BAR = 6
 const BAR_DESKTOP = 10
 // A round border (2), one cell of padding on each side, and the gear's room on the first row.
@@ -104,7 +101,7 @@ async function weekly($: EngineInterface, e: Site, meter: Meter) {
 
   // One bar for the whole weekly limit, cut into a coloured segment per project.
   const names = Object.keys(L?.byProject ?? {}).sort()
-  const colorOf = (n: string) => PALETTE[names.indexOf(n) % PALETTE.length] as string
+  const colorOf = (n: string) => pal().slices[names.indexOf(n) % pal().slices.length] as string
   const parts = Object.entries(L?.byProject ?? {}).sort((a, b) => b[1] - a[1])
   const tracked = parts.reduce((n, [, v]) => n + v, 0)
   const other = Math.max(0, week - tracked)
@@ -116,8 +113,8 @@ async function weekly($: EngineInterface, e: Site, meter: Meter) {
       color: colorOf(name),
       note: ` (today ${pct(today[name] ?? 0)})`,
     })),
-    ...(other >= 0.05 ? [{ name: 'Not tracked', v: other, color: OTHER, note: '' }] : []),
-    { name: 'Free', v: free, color: FREE, note: '' },
+    ...(other >= 0.05 ? [{ name: 'Not tracked', v: other, color: pal().other, note: '' }] : []),
+    { name: 'Free', v: free, color: pal().free, note: '' },
   ]
 
   const bar = meter('📅', `${untilOf(L?.week)} ${pct(week)}`, week / 100, 'weekly limit')
@@ -234,7 +231,7 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
     switch (id) {
       case 'cacheTimer': {
         const left = (pc?.expiresAt ?? now) - now
-        const color = !cache.warm ? '#94a3b8' : left < 60_000 ? '#facc15' : '#4ade80'
+        const color = !cache.warm ? pal().cold : left < 60_000 ? pal().levelWarn : pal().saved
         return press('cacheTimer', cache.timer, toggleHint, <Text size={size} color={color} wrap="truncate-end">{cache.timer}</Text>)
       }
       case 'cachePrice': {
@@ -243,7 +240,7 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
         const body =
           cache.warm && to !== undefined ? (
             <Text size={size} dimColor wrap="truncate-end">
-              {from} → <Text size={size} color="#4ade80" bold>{to}</Text>
+              {from} → <Text size={size} color={pal().saved} bold>{to}</Text>
             </Text>
           ) : (
             <Text size={size} dimColor wrap="truncate-end">{cache.price}</Text>
@@ -332,7 +329,7 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
             <Text size={size} dimColor>session </Text>
             {usd(usage.cost.usd)}
             <Text size={size} dimColor> · cache saved </Text>
-            <Text size={size} color="#4ade80">{usd(await read($, cacheSaved))}</Text>
+            <Text size={size} color={pal().saved}>{usd(await read($, cacheSaved))}</Text>
           </Text>
         )
       }

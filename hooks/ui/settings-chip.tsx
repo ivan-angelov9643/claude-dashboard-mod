@@ -16,9 +16,9 @@ export type ChipProps = {
   segments: Segment[]
   // Cells, so the title is right over the figures and the chips line up.
   width: number
+  // The ground of a picked chip, from the palette: this module runs on the surface and cannot import it.
+  pickedBg: string
 }
-
-const PICKED_BACKGROUND = '#3a3a3a'
 
 const STEPS: Record<string, 'up' | 'down' | 'left' | 'right'> = {
   up: 'up', down: 'down', left: 'left', right: 'right',
@@ -39,7 +39,7 @@ const SettingsChip: ClientModule<ChipProps> = (c, surface) => {
 
   // Off is struck through and plain; a sample is dim; a real figure keeps the band's colours.
   return (
-    <Box width={c.width} flexShrink={0} paddingX={1} flexDirection="column" backgroundColor={c.isPicked ? PICKED_BACKGROUND : undefined}>
+    <Box width={c.width} flexShrink={0} paddingX={1} flexDirection="column" backgroundColor={c.isPicked ? c.pickedBg : undefined}>
       <Text wrap="truncate-end" dimColor>
         {c.isPicked ? '▸ ' : ''}
         {c.title.toUpperCase()}

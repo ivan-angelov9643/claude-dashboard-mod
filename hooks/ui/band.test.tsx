@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { onSpawn } from '../lib/agents'
 import type { Agents } from '../lib/agents'
-import { CELL_PX, TRACK, TRACK_TERMINAL, barSvg } from './look'
+import { CELL_PX, track, trackTerminal, barSvg } from './look'
 
 const BAND = {
   plugin: 'usage-dashboard',
@@ -77,7 +77,7 @@ test('band shows context as tokens of the window, and a pressed cache figure sho
     (c): c is { props: { color?: string }; children: string[] } => typeof c === 'object' && c !== null && 'props' in c,
   )
   const glyphs = runs.filter(r => /^[▰▱]+$/.test(r.children.join('')))
-  expect(glyphs.map(r => r.props.color)).toEqual(['#4ade80', TRACK_TERMINAL])
+  expect(glyphs.map(r => r.props.color)).toEqual(['#4ade80', trackTerminal()])
   expect(glyphs.map(r => r.children.join(''))).toEqual(['▰▰▰', '▱▱▱'])
   await term.unmount()
 
@@ -87,7 +87,7 @@ test('band shows context as tokens of the window, and a pressed cache figure sho
   const svg = (await desk.find({ type: 'Svg' }))?.props as { source: string } | undefined
   expect(svg?.source).toBe(barSvg(Array.from({ length: 10 }, (_, i) => i < 5), '#4ade80'))
   expect(svg?.source).toContain(`width="${10 * CELL_PX}"`)
-  expect(svg?.source).toContain(`fill="${TRACK}"`)
+  expect(svg?.source).toContain(`fill="${track()}"`)
   await desk.unmount()
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
