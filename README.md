@@ -56,7 +56,10 @@ Each alert can be turned off in `/dash`.
 
 Every colour comes from one file, `hooks/lib/palette.ts`, which holds two sets: **dark** (the original look, and the default) and **light**. The light set keeps each colour's hue and deepens it (Tailwind 600-700 steps) so text reads at 4.5:1 or better on a white page and on the pale glass card, meter fills and borders at 3:1; the card turns near white and the empty bar track a light grey. `hooks/lib/palette.test.ts` checks every pair, and no other source file may hold a colour literal.
 
-Nothing chooses the light set yet: drawing code reads `pal()`, and `setScheme('light' | 'dark')` swaps the set for the next draw. See [ROADMAP.md](ROADMAP.md) for how the switch could work.
+**Choosing it**: `/dash`, Band tab, **Colours**: *Match Claude Code* (the default), *Dark* or *Light*. Like the other choices there it is a draft until Save, and the pane draws in the chosen colours at once.
+
+- *Match Claude Code* reads the `theme` row of `/config` (at most every 4 seconds while drawing): a name starting `light` (`light`, `light-ansi`, `light-daltonized`) gives the light set, and when the theme changes the app redraws. Anything else is dark, including the `auto` ("match the system") choice if the row reports it as such: the engine has no call that says whether the system is light, so in that case pick *Light* here.
+- Drawing code reads `pal()` from `hooks/lib/palette.ts`; `applyAppearance()` in `hooks/lib/appearance.ts` sets it at the start of each render (band, agents pane, settings pane).
 
 ## How the numbers are made
 

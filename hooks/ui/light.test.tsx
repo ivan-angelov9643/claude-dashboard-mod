@@ -54,22 +54,38 @@ const agents = (): Agents =>
     ].map(r => [r.id, r]),
   )
 
-const world = (on: On, held: Record<string, unknown> = {}) => {
-  on('clock.now', () => ({ value: NOW }))
-  on('state.get', (_, e) => ({ value: { value: held[e.key], version: held[e.key] === undefined ? 0 : 1 } }))
-  on('state.set', (_, e) => {
-    held[e.key] = e.value
-    return { value: { isSet: true, version: 1 } }
+type Held = Record<string, unknown>
+// `theme` is the value of Claude Code's /config `theme` row; the clock moves on at every read, so the mod's
+// 4-second cache of that row never answers from an earlier test.
+let tick = NOW
+type Spy = { stored?: Record<string, unknown>; invalidated?: unknown[] }
+const world = (on: On, held: Held | undefined, settings: object = { position: 'above' }, theme?: string | (() => string), spy: Spy = {}) => {
+  on('clock.now', () => ({ value: (tick += 10_000) }))
+  on('config.list', () => ({ value: theme === undefined ? [] : [{ key: 'theme', value: typeof theme === 'function' ? theme() : theme }] }))
+  on('ui.invalidate', (_, e) => {
+    spy.invalidated?.push(e)
+    return { value: undefined }
   })
-  on('store.get', (_, e) => ({ value: e.key === 'settings' ? { position: 'above' } : undefined }))
-  on('store.set', () => ({ value: undefined }))
+  // Without a seed the engine's own state runs, which redraws a pane when an atom changes.
+  const versions: Record<string, number> = {}
+  if (held) on('state.get', (_, e) => ({ value: { value: held[e.key], version: versions[e.key] ?? 0 } }))
+  if (held) on('state.set', (_, e) => {
+    held[e.key] = e.value
+    versions[e.key] = (versions[e.key] ?? 0) + 1
+    return { value: { isSet: true, version: versions[e.key] } }
+  })
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? settings : undefined }))
+  on('store.set', (_, e) => {
+    if (spy.stored) spy.stored[e.key] = e.value
+    return { value: undefined }
+  })
   on('session.usage', () => ({
     value: {
       startedAt: 0,
       rateLimits: [],
       context: { tokens: 330_000, window: 400_000, percent: 82 },
       cost: { usd: 4.1 },
-      promptCache: { isWarm: true, expiresAt: NOW + 30_000, ttl: '1h' },
+      promptCache: { isWarm: true, expiresAt: tick + 30_000, ttl: '1h' },
     },
   }))
 }
@@ -84,23 +100,70 @@ const allowed = (scheme: Scheme) => {
   return out
 }
 
-// The engine loads the plugin's own copy of the palette module, so a scheme set from a test reaches only the test's
-// copy: the engine renders below check the dark default, and the light set is checked through the same helpers the
-// components draw with. (A real switch has to be called from inside the hooks module, not from outside.)
-const mountDark = (name: string, make: () => object, seed?: Record<string, unknown>) =>
-  test(`dark: ${name} draws only the dark palette`, async ($, on) => {
-    world(on, seed)
+type Mount = (a: unknown) => Promise<{ drawn: () => Promise<unknown>; unmount: () => Promise<void> }>
+
+// The engine loads the plugin's own copy of the palette module, so the scheme is chosen the way a person chooses it:
+// by the setting in the store, or on Auto by Claude Code's theme row. Each tree is checked colour by colour.
+const drawsOnly = (name: string, scheme: Scheme, make: () => object, o: { seed?: Held; settings?: object; theme?: string }) =>
+  test(`${name} draws only the ${scheme} palette`, async ($, on) => {
+    world(on, o.seed, { position: 'above', ...o.settings }, o.theme)
     for (const surface of SURFACES) {
-      const ui = await ($.ui.mount as (a: unknown) => Promise<{ drawn: () => Promise<unknown>; unmount: () => Promise<void> }>)({ ...make(), surface })
-      const stray = hexesIn(await ui.drawn()).filter(h => !allowed('dark').has(h))
+      const ui = await ($.ui.mount as Mount)({ ...make(), surface })
+      const stray = hexesIn(await ui.drawn()).filter(h => !allowed(scheme).has(h))
       expect(stray, `${surface}: ${stray.join(' ')}`).toEqual([])
       await ui.unmount()
     }
   })
 
-mountDark('the band', () => BAND)
-mountDark('the agents pane', () => pane('dashboard-agents', 70), { agents: agents() })
-mountDark('the settings pane', () => pane('dashboard-settings', 70))
+const SURFACE_UNDER_TEST: [string, () => object, Held?][] = [
+  ['the band', () => BAND],
+  ['the agents pane', () => pane('dashboard-agents', 70), { agents: agents() }],
+  ['the settings pane', () => pane('dashboard-settings', 70)],
+]
+for (const [name, make, seed] of SURFACE_UNDER_TEST) {
+  drawsOnly(`dark by default: ${name}`, 'dark', make, { seed })
+  drawsOnly(`appearance light: ${name}`, 'light', make, { seed, settings: { appearance: 'light' } })
+  drawsOnly(`appearance dark ignores a light theme: ${name}`, 'dark', make, { seed, settings: { appearance: 'dark' }, theme: 'light' })
+  drawsOnly(`auto follows a light theme: ${name}`, 'light', make, { seed, settings: { appearance: 'auto' }, theme: 'light-ansi' })
+  drawsOnly(`auto follows a dark theme: ${name}`, 'dark', make, { seed, settings: { appearance: 'auto' }, theme: 'dark-daltonized' })
+  drawsOnly(`auto with an unresolved theme is dark: ${name}`, 'dark', make, { seed, settings: { appearance: 'auto' }, theme: 'auto' })
+}
+
+test('on Auto a change of Claude Code\'s theme redraws the app', async ($, on) => {
+  let theme = 'dark'
+  const invalidated: unknown[] = []
+  world(on, undefined, { position: 'above', appearance: 'auto' }, () => theme, { invalidated })
+  const first = await ($.ui.mount as Mount)({ ...BAND, surface: 'desktop' })
+  expect(hexesIn(await first.drawn()).filter(h => !allowed('dark').has(h))).toEqual([])
+  await first.unmount()
+  expect(invalidated).toHaveLength(0)
+  // The theme flips: the next draw is light, and it asked for a redraw so the rest of the app follows.
+  theme = 'light'
+  const second = await ($.ui.mount as Mount)({ ...BAND, surface: 'desktop' })
+  expect(hexesIn(await second.drawn()).filter(h => !allowed('light').has(h))).toEqual([])
+  expect(invalidated.length).toBeGreaterThan(0)
+  await second.unmount()
+})
+
+test('the settings pane previews the chosen colours before Save, and Save keeps them', async ($, on) => {
+  const stored: Record<string, unknown> = {}
+  world(on, undefined, { position: 'above', appearance: 'dark' }, undefined, { stored })
+  for (const surface of SURFACES) {
+    delete stored.settings
+    const ui = await ($.ui.mount as Mount)({ ...pane('dashboard-settings', 70), surface })
+    expect(hexesIn(await ui.drawn()).every(h => allowed('dark').has(h))).toBe(true)
+    const press = (u: unknown, key: string) => (u as { press: (q: { key: string }) => Promise<void> }).press({ key })
+    await press(ui, 'appearance-light')
+    // The draft alone: nothing is saved, and the pane already draws in the light colours.
+    expect(stored.settings).toBeUndefined()
+    const drawn = hexesIn(await ui.drawn())
+    expect(drawn.length).toBeGreaterThan(0)
+    expect(drawn.filter(h => !allowed('light').has(h))).toEqual([])
+    await press(ui, 'save')
+    expect(stored.settings).toMatchObject({ appearance: 'light' })
+    await ui.unmount()
+  }
+})
 
 test('light: every helper the components draw colour with answers from the light palette', () => {
   setScheme('light')

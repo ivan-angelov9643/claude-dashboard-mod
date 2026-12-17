@@ -1,3 +1,5 @@
+import type { Appearance } from './appearance'
+
 export type WidgetId =
   | 'cacheTimer'
   | 'cachePrice'
@@ -17,6 +19,8 @@ export type Settings = {
   preset: 'full' | 'compact' | 'minimal' | 'custom'
   // The terminal's band sits under the prompt or above it; the desktop's is always above.
   position: 'above' | 'below'
+  // The colour set: Claude Code's own theme (auto), or always dark or light.
+  appearance: Appearance
   custom: Layout
   rowFields: {
     model: boolean
@@ -61,6 +65,7 @@ const copyLayout = (l: Layout): Layout => l.map(row => row.map(slot => ({ ...slo
 export const DEFAULTS: Settings = {
   preset: 'full',
   position: 'below',
+  appearance: 'auto',
   custom: copyLayout(PRESETS.full),
   rowFields: { model: true, effort: true, progress: true, tokens: true, cost: true, elapsed: true },
   progressScope: 'notQuick',
@@ -150,6 +155,7 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     preset: oneOf(r.preset, ['full', 'compact', 'minimal', 'custom'], DEFAULTS.preset),
     position: oneOf(r.position, ['above', 'below'], DEFAULTS.position),
+    appearance: oneOf(r.appearance, ['auto', 'dark', 'light'], DEFAULTS.appearance),
     custom,
     rowFields: Object.fromEntries(ROW_FIELDS.map(f => [f, bool(rf[f], DEFAULTS.rowFields[f])])) as Settings['rowFields'],
     progressScope: oneOf(r.progressScope, ['all', 'notQuick'], DEFAULTS.progressScope),

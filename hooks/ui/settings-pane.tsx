@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
+import { applyAppearance } from '../lib/appearance'
 import { bandLines, layoutOf, moveWidget, normalizeSettings, toggleWidget } from '../lib/settings'
 import type { AlertKind, Settings, WidgetId, Way } from '../lib/settings'
 import { sampleAgentCard } from './agents-pane'
@@ -154,6 +155,8 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   // click on it also gives it the arrows. Elsewhere the chips are the pane's own buttons.
   const Client = (e.surface === 'terminal' || e.surface === 'desktop') && 'Client' in ui ? ui.Client : undefined
   const settings = await currentDraft($)
+  // The pane previews the draft, so it draws in the draft's colours.
+  await applyAppearance($, settings.appearance)
   const isDirty = !isSame(settings, await savedSettings($))
   const tab = await read($, tabAtom)
   const picked = await read($, pickedAtom)
@@ -348,6 +351,15 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
               })),
             ),
           ),
+        ],
+        [
+          'appearance',
+          'COLOURS',
+          [
+            choice('appearance-auto', 'Match Claude Code', settings.appearance === 'auto', edit(s => ({ ...s, appearance: 'auto' }))),
+            choice('appearance-dark', 'Dark', settings.appearance === 'dark', edit(s => ({ ...s, appearance: 'dark' }))),
+            choice('appearance-light', 'Light', settings.appearance === 'light', edit(s => ({ ...s, appearance: 'light' }))),
+          ],
         ],
         ...(isDesktop ? [] : [
         [

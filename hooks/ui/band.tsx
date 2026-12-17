@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import { counts, recentAgents } from '../lib/agents'
+import { applyAppearance } from '../lib/appearance'
 import { cacheView } from '../lib/cache'
 import { cells, effortLabel, fit, fitPair, k, levelColor, modelLabel, usd } from '../lib/format'
 import { fetchDay, isGateway } from '../lib/gateway'
@@ -358,6 +359,7 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
 export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt'> | RenderInput<'PromptHint'>) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const settings = normalizeSettings(await $.store.get('settings').catch(() => undefined))
+  await applyAppearance($, settings.appearance)
   const { widget, press } = await bandWidgets($, e, true)
 
   const layout = bandLines(settings)

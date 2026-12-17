@@ -38,13 +38,13 @@ Built and tried on Claude Desktop only.
 - Add a plugin icon and a short screenshot to the README.
 - Add tests for the weekly ledger maths (the price maths is covered by `claude plugin test`).
 
-## 4. Light theme: choosing it
+## 4. Light theme
 
-The light palette is built and tested (`hooks/lib/palette.ts`); nothing selects it yet, so the mod is dark. The call is `setScheme('light')`, made from inside the hooks module: the engine loads the plugin's own copy of the palette, so a call from outside (a test, another plugin) does not reach it. Options, cheapest first:
+Done: the light palette (`hooks/lib/palette.ts`, contrast-tested), the `appearance` setting (Auto / Dark / Light, `/dash` Band tab) and `applyAppearance()` (`hooks/lib/appearance.ts`), which follows Claude Code's `theme` row on Auto and redraws when it flips.
 
-- **Manual setting.** An `appearance` choice (Auto / Dark / Light) on the `/dash` Behavior tab, kept in the settings store with the rest; `normalizeSettings` defaults it to Auto. Always works and needs no detection, so it is the base the others sit on.
-- **Follow Claude Code's theme.** `$.config.list()` returns the `/config` rows, including `theme`; a value starting `light` means light. The effortless mod does this: it reads the row at most every 4 seconds while drawing, and redraws with `$.ui.invalidate('ui.render')` when it flips. Open question: when the row is the "match the system" choice it may hold `auto` and not the resolved mode, which would read as dark on a light system; check what it holds, and fall back to the manual setting for that value.
-- **Theme keys.** A `Text` colour may be a theme key (`success`, `error`, `warning`, `inactive`, `claude`, ...), which follows the person's theme with no detection. It could take the state colours and the muted greys, but it cannot reach the SVG bars (raw hex in the source), the glass card ground or the model and effort colours, and it gives up the mod's own palette: a hybrid at best.
-- **Not available:** the engine has no "current colour scheme" getter, and a plugin cannot query the terminal's background (OSC 11) or read the OS setting. `$.theme.set({ overrideColorScheme })` paints the app's theme, and is no way to read it.
+Open:
 
-Suggested shape: Auto by default (the config row, re-read on draw), with Dark and Light to pin it; a toast-free redraw on change; the settings pane's preview draws in the chosen set.
+- Check what the `theme` row holds when Claude Code is set to follow the system (`auto`?). If it never says which, Auto reads dark on a light system. The engine has no colour-scheme getter, and a plugin cannot query the terminal background (OSC 11) or the OS setting, so the fix would be a hint in the pane when the row is `auto`, or a second signal if one appears.
+- The scheme is one global per hooks module, set at the start of each render. A settings pane previewing a draft that differs from the saved choice and the band drawing at the same moment can briefly use each other's set; both settle on the next draw.
+- Theme keys (`success`, `error`, `warning`, `inactive`) follow the app's theme with no detection, but cannot reach the SVG bars, the glass card or the model and effort colours; left out for that reason.
+- Check the light set by eye on the desktop app and a light terminal (long project names, the weekly slices), as section 2 says for the dark one.

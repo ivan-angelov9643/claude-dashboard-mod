@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 
+import { applyAppearance } from '../lib/appearance'
 import { counts, promptGroups, stateOf, tree } from '../lib/agents'
 import type { AgentRec, AgentState, Agents, PromptGroup, TreeItem } from '../lib/agents'
 import { DESKTOP_BARS, fitRow } from '../lib/fit'
@@ -251,6 +252,7 @@ export async function renderAgentsPane($: EngineInterface, e: RenderInput<'Pane'
   const Select = 'Select' in ui ? ui.Select : undefined
   const now = await $.clock.now()
   const settings = normalizeSettings(await $.store.get('settings').catch(() => undefined))
+  await applyAppearance($, settings.appearance)
   const everyone = await read($, agents)
   const texts = await read($, prompts)
   const save = (s: Settings) => $.store.set('settings', s)
