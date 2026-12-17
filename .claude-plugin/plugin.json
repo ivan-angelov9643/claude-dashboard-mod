@@ -1,7 +1,7 @@
 {
   "name": "usage-dashboard",
   "version": "0.1.0",
-  "description": "Claude dashboard: prompt-cache countdown with re-write cost, per-prompt token and cost summary, a token line under every tool call, and a weekly-limit bar split by project.",
+  "description": "Claude dashboard: a band above the prompt with the prompt-cache countdown and re-write price, context, model, agent counts and cost; an agents pane (/dash-agents) with progress, cost and state per subagent; toasts and a ding when one finishes or needs you; a token line under every tool call; /weekly for the weekly-limit split by project; and a /dash settings pane for the band, rows and alerts.",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {

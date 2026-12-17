@@ -1,0 +1,407 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, RenderInput } from 'claude-code'
+
+import { counts, recentAgents } from '../lib/agents'
+import { cacheView } from '../lib/cache'
+import { cells, effortLabel, fit, fitPair, k, levelColor, modelLabel, usd } from '../lib/format'
+import { fetchDay, isGateway } from '../lib/gateway'
+import { priceOf } from '../lib/price'
+import { readSeen } from '../lib/seen'
+import { bandLines, normalizeSettings } from '../lib/settings'
+import type { WidgetId } from '../lib/settings'
+import { barRuns, barSvg, frame, tally } from './look'
+
+// The same keys register.tsx writes.
+const last = atom({ plugin: 'usage-dashboard', key: 'last' } as const, null)
+const turn = atom({ plugin: 'usage-dashboard', key: 'turn' } as const, null)
+const limits = atom({ plugin: 'usage-dashboard', key: 'limits' } as const, null)
+const ledger = atom({ plugin: 'usage-dashboard', key: 'ledger' } as const, null)
+const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
+const lastTurn = atom({ plugin: 'usage-dashboard', key: 'lastTurn' } as const, null)
+const baseTokens = atom({ plugin: 'usage-dashboard', key: 'baseTokens' } as const, null)
+const cacheSaved = atom({ plugin: 'usage-dashboard', key: 'cacheSaved' } as const, 0)
+const hintShown = atom({ plugin: 'usage-dashboard', key: 'isHintShown' } as const, false)
+// The last effort a main request carried; it outlives a change of model.
+const lastEffort = atom({ plugin: 'usage-dashboard', key: 'lastEffort' } as const, null)
+
+// The gateway's figure for today and when it was asked; refreshDayCost fills it, drawing only reads it.
+const dayCost = atom({ plugin: 'usage-dashboard', key: 'dayCost' } as const, null)
+const DAY_COST_MS = 60_000
+const GREEN = '#87d787'
+
+// Segment colours, by a project's place in the alphabetical list, so they stay put.
+const PALETTE = ['#4f9cf9', '#f5a524', '#17c964', '#f31260', '#a78bfa', '#22d3ee', '#f472b6', '#a3e635']
+const OTHER = '#6b7280'
+const FREE = '#3f3f46'
+const BAR = 6
+const BAR_DESKTOP = 10
+// A round border (2), one cell of padding on each side, and the gear's room on the first row.
+const BAND_FRAME = 4
+const GEAR_CELLS = 3
+
+// The desktop draws the widgets one step above the body size; the terminal has one size.
+const DESKTOP_TEXT = 'heading' as const
+
+// "Fri 16:00", when the weekly limit resets.
+export const untilOf = (iso: string | undefined) => {
+  const d = iso ? new Date(iso) : undefined
+  if (d === undefined || Number.isNaN(d.getTime())) return 'Weekly'
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+export const pct = (x: number) => `${(Math.round(x * 10) / 10).toFixed(1)}%`
+
+export const dayOf = (ms: number) => {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+const fileUrl = (root: string) => `file://${root.startsWith('/') ? '' : '/'}${encodeURI(root)}`
+
+// The dim dot between figures: a space each side, thin on the desktop, whose spaces draw wider.
+export const sepOf = (surface: string) => (surface === 'desktop' ? '\u2009·\u2009' : ' · ')
+
+// The effort to show next to the model: the last one a request carried (this session's, else the
+// last chat's), then the configured level. It stays when the model changes.
+async function effortOf($: EngineInterface, seenNow: string | null, lastStep: string | undefined) {
+  const isLevel = (v: unknown): v is string => typeof v === 'string' && v !== '' && v !== 'default' && v !== 'auto' && v !== 'unset'
+  const kept = await $.store.get('lastEffort').catch(() => undefined)
+  const configured = await $.settings.read({ key: 'effortLevel' }).catch(() => undefined)
+  const fromEnv = await $.env.get('CLAUDE_CODE_EFFORT_LEVEL').catch(() => undefined)
+  return [seenNow, lastStep, kept, configured, fromEnv].find(isLevel)
+}
+
+// Asks the gateway for today's spend and cap, at most once a minute (a failure counts: a down gateway is
+// not asked again at once). Not on the gateway, or no answer, leaves it null. Drawing never asks: it reads the atom.
+export async function refreshDayCost($: EngineInterface) {
+  const now = await $.clock.now()
+  const kept = await read($, dayCost)
+  if (kept !== null && now - kept.at < DAY_COST_MS) return
+  // Claim the minute first: a refresh that overlaps this one does nothing.
+  await update($, dayCost, () => ({ at: now, usd: null }))
+  const env = ((await $.settings.read({ key: 'env' }).catch(() => undefined)) ?? {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
+  const baseUrl = str(env.ANTHROPIC_BASE_URL) ?? str(await $.env.get('ANTHROPIC_BASE_URL').catch(() => undefined))
+  if (baseUrl === undefined || !isGateway(baseUrl)) return
+  const token = str(env.ANTHROPIC_AUTH_TOKEN) ?? str(await $.env.get('ANTHROPIC_AUTH_TOKEN').catch(() => undefined))
+  const day = await fetchDay(baseUrl, token, (url, init) => $.http.fetch(url, init), new Date(now))
+  if (day !== null) await update($, dayCost, () => ({ at: now, usd: day.usd, ...(day.capUsd === undefined ? {} : { capUsd: day.capUsd }) }))
+}
+
+type Site = RenderInput<'AbovePrompt'> | RenderInput<'Pane'> | RenderInput<'PromptHint'>
+
+type Meter = (emoji: string, label: string, share: number, alt: string) => JSX.Element
+
+async function weekly($: EngineInterface, e: Site, meter: Meter) {
+  const { Box, Text } = $.ui.resolve(e)
+  const lim = await read($, limits)
+  const L = await read($, ledger)
+  const today = L?.byDay[dayOf(await $.clock.now())] ?? {}
+  const week = lim?.week ?? L?.last ?? null
+  if (week === null) return null
+
+  // One bar for the whole weekly limit, cut into a coloured segment per project.
+  const names = Object.keys(L?.byProject ?? {}).sort()
+  const colorOf = (n: string) => PALETTE[names.indexOf(n) % PALETTE.length] as string
+  const parts = Object.entries(L?.byProject ?? {}).sort((a, b) => b[1] - a[1])
+  const tracked = parts.reduce((n, [, v]) => n + v, 0)
+  const other = Math.max(0, week - tracked)
+  const free = Math.max(0, 100 - Math.max(week, tracked))
+  const legend: { name: string; v: number; color: string; note: string }[] = [
+    ...parts.map(([name, v]) => ({
+      name,
+      v,
+      color: colorOf(name),
+      note: ` (today ${pct(today[name] ?? 0)})`,
+    })),
+    ...(other >= 0.05 ? [{ name: 'Not tracked', v: other, color: OTHER, note: '' }] : []),
+    { name: 'Free', v: free, color: FREE, note: '' },
+  ]
+
+  const bar = meter('📅', `${untilOf(L?.week)} ${pct(week)}`, week / 100, 'weekly limit')
+  if (e.surface !== 'desktop') return bar
+  // The split by project shows on hover.
+  return (
+    <Box key="weekly-bar">
+      {bar}
+      <Box
+        position="absolute"
+        top={-(legend.length + 2)}
+        left={0}
+        display="none"
+        hover={{ display: 'flex' }}
+        flexDirection="column"
+        borderStyle="round"
+        paddingX={1}
+      >
+        {legend.map(s => (
+          <Text>
+            <Text color={s.color}>■</Text> {s.name} {pct(s.v)}
+            {s.note}
+          </Text>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
+// The band's widgets; with isLive false they draw the same text with no buttons or links,
+// for the settings pane's chips, where a press belongs to the chip.
+export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) {
+  const ui = $.ui.resolve(e)
+  const { Box, Button, Link, Text } = ui
+  const size = e.surface === 'desktop' ? DESKTOP_TEXT : undefined
+  const Svg = 'Svg' in ui ? ui.Svg : undefined
+  // The most one widget may take; a wider one ends in "…" and the row wraps instead of overflowing.
+  const sep = sepOf(e.surface)
+  // The hint line under the prompt has no width of its own: the terminal's usual.
+  const cap = Math.max(8, ('bodyColumns' in e.props ? e.props.bodyColumns : 100) - BAND_FRAME - GEAR_CELLS)
+  const now = await $.clock.now()
+  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  // The context counts toward the auto-compact window when it sits inside the model's window, as /context does.
+  const compact = usage?.context.breakdown?.rawMaxTokens ?? Number(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined))
+  const ctxWindow = usage?.context.window
+  const ctxUsed = usage?.context.tokens
+  const ctxLimit =
+    ctxWindow && ctxUsed !== undefined && compact > 0 && compact < ctxWindow && ctxUsed <= compact ? compact : ctxWindow
+  // The state holds this session's figures; the store what the last turn left, for a fresh session.
+  const seen = readSeen(await $.store.get('seen').catch(() => undefined))
+  const own = await read($, last)
+  const l = own ?? seen.last
+  const t = (await read($, turn)) ?? (await read($, lastTurn)) ?? seen.turn
+  const all = await read($, agents)
+  const current = await $.session.model().catch(() => '')
+  const modelId = current || l?.model
+  const effortLevel = await effortOf($, await read($, lastEffort), l?.effort)
+
+  const pc = usage?.promptCache
+  const cache = cacheView(
+    {
+      isWarm: pc?.isWarm ?? false,
+      expiresAt: pc?.expiresAt,
+      ttl: pc?.ttl ?? l?.ttl ?? '1h',
+      ctxTokens: usage?.context.tokens ?? own?.ctx ?? 0,
+      baseTokens: (await read($, baseTokens)) ?? 0,
+      price: modelId ? priceOf(modelId) : null,
+    },
+    now,
+  )
+
+  // No brackets in the terminal, no native button chrome on a desktop: a plain Button around a card.
+  const press = (key: string, label: string, onPress: () => unknown, body: JSX.Element) =>
+    !isLive ? (
+      body
+    ) : (
+      <Button key={key} plain label={label} onPress={onPress}>
+        {e.surface === 'desktop' ? <Box>{body}</Box> : body}
+      </Button>
+    )
+  const toggleHint = () => update($, hintShown, v => !v)
+
+  // A figure and a bar in one level colour, as the context draws it: the desktop a thin rounded bar,
+  // the terminal solid runs of spaces.
+  const meter = (emoji: string, label: string, share: number, alt: string) => {
+    const cellCount = e.surface === 'terminal' ? BAR : BAR_DESKTOP
+    const filled = Math.min(cellCount, Math.round(share * cellCount))
+    const on = Array.from({ length: cellCount }, (_, i) => i < filled)
+    const color = levelColor(share)
+    if (Svg && e.surface === 'desktop') {
+      return (
+        <Box>
+          <Text size={size} wrap="truncate-end">
+            {emoji} <Text size={size} color={color}>{label}</Text>{' '}
+          </Text>
+          <Svg source={barSvg(on, color)} alt={alt} />
+        </Box>
+      )
+    }
+    return (
+      <Text size={size} wrap="truncate-end">
+        {emoji}{' '}
+        <Text size={size} color={color}>{label}</Text>{' '}
+        {barRuns(e.surface, on, color).map((run, i) => (
+          <Text size={size} key={`${alt}-bar-${i}`} color={run.color} backgroundColor={run.backgroundColor} dimColor={run.dim}>
+            {run.text}
+          </Text>
+        ))}
+      </Text>
+    )
+  }
+
+  const widget = async (id: WidgetId) => {
+    switch (id) {
+      case 'cacheTimer': {
+        const left = (pc?.expiresAt ?? now) - now
+        const color = !cache.warm ? '#94a3b8' : left < 60_000 ? '#facc15' : '#4ade80'
+        return press('cacheTimer', cache.timer, toggleHint, <Text size={size} color={color} wrap="truncate-end">{cache.timer}</Text>)
+      }
+      case 'cachePrice': {
+        if (cache.price === '' || (!cache.warm && (usage?.context.tokens ?? own?.ctx ?? 0) === 0)) return null
+        const [from, to] = cache.price.split(' → ')
+        const body =
+          cache.warm && to !== undefined ? (
+            <Text size={size} dimColor wrap="truncate-end">
+              {from} → <Text size={size} color="#4ade80" bold>{to}</Text>
+            </Text>
+          ) : (
+            <Text size={size} dimColor wrap="truncate-end">{cache.price}</Text>
+          )
+        return press('cachePrice', cache.price, toggleHint, body)
+      }
+      case 'ctx': {
+        if (ctxUsed === undefined || !ctxLimit) return null
+        return meter('🧠', `${k(ctxUsed)}/${k(ctxLimit)}`, ctxUsed / ctxLimit, 'context')
+      }
+      case 'model': {
+        if (!modelId) return null
+        const m = modelLabel(modelId)
+        const eff = effortLabel(effortLevel, false)
+        // "Sonnet 5.5 High" gives up its effort a letter at a time, then the model's own letters.
+        const [name, effort] = fitPair(m.name, eff.text, cap - cells('✨ '))
+        return (
+          <Text size={size} wrap="truncate-end">
+            ✨ <Text size={size} color={m.color}>{name}</Text>
+            {effort === '' ? null : (
+              <Text size={size} color={eff.color} bold={eff.bold}>
+                {' '}
+                {effort}
+              </Text>
+            )}
+          </Text>
+        )
+      }
+      case 'agents': {
+        const recent = recentAgents(all, now)
+        const c = counts(recent, now)
+        const parts = tally(c, true)
+        const open = () => $.ui.open({ id: 'dashboard-agents', title: 'Dashboard agents' })
+        // With none to count it stays, counts and colours as ever, so the pane is a press away.
+        if (Object.keys(recent).length === 0) {
+          const label = `🤖 ${parts.map(p => p.text).join(' ')}`
+          return press(
+            'agents',
+            label,
+            open,
+            <Text size={size} wrap="truncate-end">
+              🤖
+              {parts.map(p => (
+                <Text size={size} key={p.text} color={p.color} bold={p.bold}>
+                  {` ${p.text}`}
+                </Text>
+              ))}
+            </Text>,
+          )
+        }
+        const label = `🤖 ${parts.map(p => p.text).join(' ')}  💵 ${usd(c.usd)}  ${k(c.tokens)}`
+        return press(
+          'agents',
+          label,
+          open,
+          <Text size={size} wrap="truncate-end">
+            🤖
+            {parts.map(p => (
+              <Text size={size} key={p.text} color={p.color} bold={p.bold}>
+                {` ${p.text}`}
+              </Text>
+            ))}
+            {'  '}💵 {usd(c.usd)}
+            <Text size={size} dimColor>{'  '}{k(c.tokens)}</Text>
+          </Text>,
+        )
+      }
+      case 'lastPrompt':
+        if (!t) return null
+        return (
+          <Text size={size} wrap="truncate-end">
+            {`🔁${t.steps} 💬${k(t.outTokens)} 🔧${k(t.resultTokens)}${t.usd === null ? '' : ` 💵${usd(t.usd)}`}`}
+          </Text>
+        )
+      case 'project': {
+        const root = (await $.session.root().catch(() => '')).replace(/\\/g, '/')
+        const name = root.split('/').filter(Boolean).pop()
+        if (name === undefined) return null
+        const shown = fit(name, cap - cells('📁 '))
+        return isLive && e.surface !== 'desktop' ? <Link href={fileUrl(root)} label={`📁 ${shown}`} /> : <Text size={size}>📁 {shown}</Text>
+      }
+      case 'hint': {
+        if (usage?.cost === undefined) return null
+        return (
+          <Text size={size} key="hint" wrap="truncate-end">
+            <Text size={size} dimColor>session </Text>
+            {usd(usage.cost.usd)}
+            <Text size={size} dimColor> · cache saved </Text>
+            <Text size={size} color="#4ade80">{usd(await read($, cacheSaved))}</Text>
+          </Text>
+        )
+      }
+      case 'dayCost': {
+        const day = await read($, dayCost)
+        if (day === null || day.usd === null) return null
+        const money = `$${day.usd.toFixed(2)}`
+        // A positive cap draws the budget as a meter like the context's; with none, just the figure.
+        const cap = day.capUsd !== undefined && day.capUsd > 0 ? day.capUsd : undefined
+        if (cap === undefined) {
+          return (
+            <Text size={size} wrap="truncate-end">
+              💰 <Text size={size} color={levelColor(0)}>{money}</Text>
+            </Text>
+          )
+        }
+        return meter('💰', `${money}/$${Math.round(cap)}`, day.usd / cap, 'day cost')
+      }
+      case 'weekly':
+        return isLive ? weekly($, e, meter) : meter('📅', 'Fri 16:00 42.0%', 0.42, 'weekly limit')
+    }
+  }
+  return { widget, press }
+}
+
+export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt'> | RenderInput<'PromptHint'>) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const settings = normalizeSettings(await $.store.get('settings').catch(() => undefined))
+  const { widget, press } = await bandWidgets($, e, true)
+
+  const layout = bandLines(settings)
+  const rows = []
+  if ((await read($, hintShown)) && !layout.flat().includes('hint')) {
+    const hint = await widget('hint')
+    if (hint !== null) rows.push(<Box key="hint-row">{hint}</Box>)
+  }
+  let hasLine = false
+  for (const [i, row] of layout.entries()) {
+    const shown = []
+    for (const id of row) {
+      const w = await widget(id)
+      if (w !== null) shown.push(w)
+    }
+    if (shown.length === 0) continue
+    const isFirst = !hasLine
+    hasLine = true
+    const gear = isFirst
+        ? [
+            <Box key="spacer" flexGrow={1} />,
+            <Button key="gear" label="⚙" plain onPress={() => $.ui.open({ id: 'dashboard-settings', title: 'Dashboard settings' })} />,
+          ]
+        : []
+    rows.push(
+      <Box key={`row-${i}`} flexWrap="wrap">
+        {shown.map((w, j) => (
+          <Box key={`w-${j}`} flexShrink={1} minWidth={0}>
+            {w}
+            {j === shown.length - 1 ? null : <Text dimColor>{sepOf(e.surface)}</Text>}
+          </Box>
+        ))}
+        {gear}
+      </Box>,
+    )
+  }
+  if (rows.length === 0) return <Box />
+
+  return (
+    <Box flexDirection="column" paddingX={1} {...frame(e.surface)}>
+      {rows}
+    </Box>
+  )
+}

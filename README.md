@@ -6,27 +6,57 @@ It makes no model calls and spends no tokens: every figure comes from the usage 
 
 ## What it shows
 
-**Above the prompt**
+Above the prompt, the band has rows of widgets. The **Full** preset shows:
 
-```
-Cache: 59m · $0.021 -> $0.82 (x40) for 206k
-Last prompt: 6 steps · wrote 3.2k tokens (≈0.8k shown) · tools returned 41k · ≈$0.21 · Sonnet 5.5 / Medium
-− Weekly 37.4%  [segmented bar, one colour per project]
-```
+| Row | Widgets |
+|---|---|
+| 1 | cache timer · cache price · context · model |
+| 2 | agent counts and cost (click to open the Agents pane) · day cost |
+| 3 | last prompt · project folder |
 
-- **Cache line**: time left on the prompt cache, the cost of the next message with a warm cache `->` the cost if the cache lapses, the ratio between them, and the context size. A cold cache shows `Cache: cold` and the re-write cost.
-- **Last prompt line**: model steps, tokens the model wrote (and a rough count of those shown on screen), tokens tools returned to the model, the list-price cost of the whole prompt, and `Model / Effort`.
-- **Weekly bar**: one bar for the weekly limit, cut into a coloured segment per project. Hover for a legend with each project's share and today's share. The `−` button hides it, `+` brings it back.
+A ⚙ at the end of the first line opens the layout editor.
+
+- **Cache timer**: `🔥 4:12/1h` (time left on the cache, and its TTL) or `🧊 cold`. Click it to show the hint line.
+- **Cache price**: warm `$0.82 → $0.02` (a re-write now against a cached read); cold `$0.82/206k · new chat $0.20/50k`.
+- **Context**: `🧠 206k/400k` and a bar, coloured by level.
+- **Model**: `✨ Opus 5.5 High`. Effort is shown in full. It appears after the first reply once the mod has loaded.
+- **Agent counts**: `🤖 3▶ 1! 1✓ 1✗ · 💰 $0.41 · 82k` (running, waiting, done, failed; cost and tokens of this chat's agents). Hidden when there are no recent agents.
+- **Last prompt**: `🔁 6 · 💬 3.2k · 🔧 41k · 💰 $0.21` (model steps, output tokens, tokens tools returned, cost).
+- **Project**: `📁 <folder>`, a link to open the folder.
+- **Hint**: `session $4.10 · cache saved $1.20`, shown on a click of the cache timer, or always when placed in a line.
+- **Weekly**: `📅 Fri 16:00 42.0%` (the weekday and time the limit resets) and a bar, in the context's style and level colours. Subscription accounts only (the limit comes from the plan's rate limits); on API-key or gateway use it is hidden, and the day cost covers it. Off in every preset.
+- **Day cost**: `💰 $39.60/$49`, what the AI gateway has billed today across all your sessions, with a bar like the context's, in the same level colours (green under 60% of the daily cap, yellow from 60%, orange from 80%, red from 90%). With no cap, just the green amount. Drawn only when `ANTHROPIC_BASE_URL` points at the gateway (port 4000); the gateway is asked at most once a minute. On in Full (second row), off in Compact and Minimal.
+
+**Presets**: Full (above), Compact (rows 1 and 2), Minimal (cache timer, context, agents), and Custom. Any edit switches to Custom. The choice is kept across sessions.
 
 **Under every tool call**: `tokens: call 412 · result 3.1k · ≈$0.014`.
 
-**`/weekly`**: the weekly limit split by project, by `Model / Effort`, and by day (last 14 days).
+**`/weekly`**: the weekly limit split by project, by `Model / Effort`, and by day (last 14 days). On the desktop, hover the weekly bar for each project's share and today's share.
+
+**`/dash-agents`** opens the Agents pane: a header with counts and total cost, filters (All, Running, Failed, Finished), a sort (started, cost, tokens, elapsed), and a tree of agents with their model, effort, progress, tokens, cost and a sparkline. Click a row to expand its task, current step, last tool call and latest answer. Rows keep their columns when the pane is narrow. Agents are grouped under the prompt that started them; a group stays while any agent in it runs and for 5 minutes after its last one ends, then folds into "earlier prompts". Groups that ended over 12 hours ago are removed, checked at most once every 12 hours and only when you use the chat (session start, a prompt, opening the pane).
+
+**`/dash`** opens the settings: band widgets and their order, the fields shown per agent row, progress scope, and alert toggles.
+
+**Alerts** appear as toasts, with a short ding for the important ones:
+
+- main chat replied (ding);
+- agent finished or failed (ding);
+- agent needs permission or input (ding; it names the tool that asked);
+- agent stuck: no new step for 90 seconds (no ding);
+- all agents done (ding);
+- agent stopped (no ding).
+
+Each alert can be turned off in `/dash`.
+
+**Progress**: the mod registers an `agent_progress({ done, total, step })` tool. Each subagent's task prompt asks it to call the tool after every plan step, so the agent's bar shows `n/m`. Without reports, a running agent shows an animated sweep. The progress scope setting can leave out quick agent types such as `Explore`.
+
+**Stopping**: there is no hard stop yet. The dim **■** button sends the agent a message asking it to stop and report what it has. It is offered for running background agents and teammates. Foreground agents and chat sessions cannot be stopped from the dashboard.
 
 ## How the numbers are made
 
-- Prices are API list prices per million tokens, with the per-model cache multipliers, copied from the public Anthropic pricing page (see `PRICES` in `hooks/register.tsx`). A model that is not in the table shows tokens only. **Prices change: check them before trusting a dollar figure.**
+- Prices are API list prices per million tokens, with the per-model cache multipliers, copied from the public Anthropic pricing page (see `PRICES` in `hooks/lib/price.ts`). A model that is not in the table shows tokens only. **Prices change: check them before trusting a dollar figure.**
 - On a subscription, dollars are an API-equivalent for comparison; the real cost is your usage limit.
-- The cache countdown counts from the start of the latest request. The cache lifetime (5 minutes or 1 hour) is read from the response; until one has been seen it is assumed to be 1 hour.
+- The cache countdown is the expiry the engine reports (`promptCache.expiresAt`); when the cache is not warm the timer reads cold. The lifetime used for the re-write price (5 minutes or 1 hour) is the engine's, else the last response's; until one has been seen it is assumed to be 1 hour.
 - Per-tool figures are estimates: `call` is the step's output tokens split evenly between its tool calls, `result` is how much the context grew afterwards, split evenly.
 - The weekly split charges the percentage points the weekly meter moved to whichever project was running when it moved. The meter has one decimal, so single steps are lumpy; totals add up. Usage from other devices or apps is charged to whoever is running (or shown as "Not tracked").
 

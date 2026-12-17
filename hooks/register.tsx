@@ -1,13 +1,32 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, TurnUsage } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Last, Ledger, ToolCost, Turn } from '../types'
+import { agentAlerts, replyAlert } from './lib/alerts'
+import type { Alert } from './lib/alerts'
+import { KEEP_MS, mergeList, onEnd, onPlan, onRequest, onRequestEnd, onSpawn, onStep, onTool, onToolDone, prune, stateOf } from './lib/agents'
+import type { AgentKind } from './lib/agents'
+import { cut, k, modelLabel, usd } from './lib/format'
+import { priceOf, stepUsd, totalIn } from './lib/price'
+import { normalizeSettings } from './lib/settings'
+import { renderAgentsPane } from './ui/agents-pane'
+import { dayOf, pct, refreshDayCost, renderBand } from './ui/band'
+import { discardDraft, onSettingsMessage, renderSettingsPane } from './ui/settings-pane'
 
 const last = atom({ plugin: 'usage-dashboard', key: 'last' } as const, null)
 const turn = atom({ plugin: 'usage-dashboard', key: 'turn' } as const, null)
+const lastTurn = atom({ plugin: 'usage-dashboard', key: 'lastTurn' } as const, null)
 const tools = atom({ plugin: 'usage-dashboard', key: 'tools' } as const, {})
 const limits = atom({ plugin: 'usage-dashboard', key: 'limits' } as const, null)
 const ledger = atom({ plugin: 'usage-dashboard', key: 'ledger' } as const, null)
+const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
+const agentStates = atom({ plugin: 'usage-dashboard', key: 'agentStates' } as const, {})
+const baseTokens = atom({ plugin: 'usage-dashboard', key: 'baseTokens' } as const, null)
+const cacheSaved = atom({ plugin: 'usage-dashboard', key: 'cacheSaved' } as const, 0)
+const promptCount = atom({ plugin: 'usage-dashboard', key: 'promptCount' } as const, 0)
+const prompts = atom({ plugin: 'usage-dashboard', key: 'prompts' } as const, {})
+const lastEffort = atom({ plugin: 'usage-dashboard', key: 'lastEffort' } as const, null)
+const lastPrune = atom({ plugin: 'usage-dashboard', key: 'lastPrune' } as const, null)
 
 // Both come from the plugin's `userConfig` (see plugin.json) when `register` runs.
 // ledgerFile: an absolute path shared by every chat, so the weekly split adds up across
@@ -16,77 +35,60 @@ const ledger = atom({ plugin: 'usage-dashboard', key: 'ledger' } as const, null)
 // the project is the session's own folder name.
 let ledgerFile = ''
 let projectsRoot = ''
-// Segment colours, by a project's place in the alphabetical list, so they stay put.
-const PALETTE = ['#4f9cf9', '#f5a524', '#17c964', '#f31260', '#a78bfa', '#22d3ee', '#f472b6', '#a3e635']
-const OTHER = '#6b7280'
-const FREE = '#3f3f46'
-const isHidden = atom({ plugin: 'usage-dashboard', key: 'isWeeklyHidden' } as const, false)
-
-// API list prices, USD per million tokens. `read` is the cache-hit multiplier of the
-// input price (0.1 on most models). Source: platform.claude.com pricing page, 2026-12-02.
-// A model that matches nothing shows tokens only, no dollars.
-type Price = { in: number; out: number; read: number }
-const PRICES: [RegExp, Price][] = [
-  [/(fable|mythos)-5-2/, { in: 8, out: 40, read: 0.025 }],
-  [/(fable|mythos)-5-1/, { in: 10, out: 50, read: 0.025 }],
-  [/(fable|mythos)-5/, { in: 10, out: 50, read: 0.1 }],
-  [/opus-5-5/, { in: 4, out: 20, read: 0.05 }],
-  [/opus-5|opus-4-[5-8]/, { in: 5, out: 25, read: 0.1 }],
-  [/opus-4/, { in: 15, out: 75, read: 0.1 }],
-  [/sonnet-5-5/, { in: 2, out: 10, read: 0.05 }],
-  [/sonnet-5/, { in: 2, out: 10, read: 0.1 }],
-  [/sonnet-4/, { in: 3, out: 15, read: 0.1 }],
-  [/haiku-5-5/, { in: 0.1, out: 0.5, read: 0.1 }],
-  [/haiku-4/, { in: 1, out: 5, read: 0.1 }],
-]
-
-const priceOf = (model: string): Price | null =>
-  PRICES.find(([re]) => re.test(model))?.[1] ?? null
-
-const totalIn = (u: TurnUsage) =>
-  u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
-
-// What one API response cost at list price: fresh input, cache writes (1.25x for 5m,
-// 2x for 1h), cache reads, output.
-const stepUsd = (u: TurnUsage, p: Price): number => {
-  const c1 = u.ephemeral_1h_input_tokens ?? 0
-  const c5 = u.ephemeral_5m_input_tokens ?? Math.max(0, u.cache_creation_input_tokens - c1)
-  return (
-    (u.input_tokens * p.in +
-      c5 * p.in * 1.25 +
-      c1 * p.in * 2 +
-      u.cache_read_input_tokens * p.in * p.read +
-      u.output_tokens * p.out) /
-    1e6
-  )
-}
-
-const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${Math.round(n)}`)
-const usd = (x: number) => `$${x.toFixed(x < 0.1 ? 3 : 2)}`
-const pct = (x: number) => `${(Math.round(x * 10) / 10).toFixed(1)}%`
-// 83 minutes -> '1h 23m'; under an hour '23m'; under a minute '45s'.
-const clock = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000))
-  return s >= 3600
-    ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
-    : s >= 60
-      ? `${Math.floor(s / 60)}m`
-      : `${s}s`
-}
-
 // 'claude-sonnet-5-5' + 'medium' -> 'Sonnet 5.5 / Medium'
-const modelLabel = (model: string, effort: string) => {
-  const m = /(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(model)
-  const name = m
-    ? `${(m[1] as string).charAt(0).toUpperCase()}${(m[1] as string).slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`
-    : model.replace(/^claude-/, '')
-  return `${name} / ${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
+const modelEffort = (model: string, effort: string) =>
+  `${modelLabel(model).name.replace(/^claude-/, '')} / ${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
+
+// The argument that says most about a call, for the agent row: its first line, 40 cells.
+const SUMMARY_KEYS = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt']
+const summarize = (input: object): string => {
+  const fields = input as Record<string, unknown>
+  const key = SUMMARY_KEYS.find(f => typeof fields[f] === 'string')
+  return key === undefined ? '' : cut(String(fields[key]).replace(/\s+/g, ' ').trim(), 40)
 }
 
-const dayOf = (ms: number) => {
-  const d = new Date(ms)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+const PROGRESS_TOOL = 'mcp__usage-dashboard__agent_progress'
+// Types that finish in a step or two: a plan bar means nothing there.
+const QUICK_TYPES = ['Explore']
+const PROGRESS_NUDGE = `If you work through a plan, call the ${PROGRESS_TOOL} tool after each step with done, total and a short step name.`
+
+const loadSettings = async ($: EngineInterface) => normalizeSettings(await $.store.get('settings').catch(() => undefined))
+
+async function isBelow($: EngineInterface, surface: string) {
+  return surface === 'terminal' && (await loadSettings($)).position === 'below'
+}
+
+// One toast each, and a single ding however many of them ask for it.
+const announce = ($: EngineInterface, alerts: Alert[]) => {
+  for (const a of alerts) $.ui.toast(a.text)
+  if (alerts.some(a => a.ding)) $.audio.play({ asset: 'assets/ding.wav' }).catch(() => undefined)
+}
+
+// The new states are merged, never replaced: the spawn hook may have seeded one meanwhile.
+const checkAgents = async ($: EngineInterface) => {
+  const [all, prev, settings, now] = await Promise.all([read($, agents), read($, agentStates), loadSettings($), $.clock.now()])
+  const states = Object.fromEntries(Object.values(all).map(r => [r.id, stateOf(r, now, all)]))
+  await update($, agentStates, cur => ({ ...cur, ...states }))
+  announce($, agentAlerts(prev, all, now, settings))
+}
+
+// Rides the person's own activity, at most once per 12 h, so an idle chat runs no cleanup.
+const cleanUp = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+  const at = await read($, lastPrune)
+  if (at !== null && now - at < KEEP_MS) return
+  await update($, lastPrune, () => now)
+  const kept = await update($, agents, a => prune(a, now))
+  await update($, agentStates, s => Object.fromEntries(Object.entries(s).filter(([id]) => id in kept)))
+}
+
+// The system prompt hook (prompt.compose) cannot tell a subagent's loop, so the line rides
+// the task prompt instead.
+const nudged = async ($: EngineInterface, e: { prompt: string; subagentType: string; resume?: unknown; isTeammate?: true; workflow?: unknown }) => {
+  if (e.resume !== undefined || e.isTeammate || e.workflow) return e.prompt
+  const { progressScope } = await loadSettings($)
+  if (progressScope === 'notQuick' && QUICK_TYPES.includes(e.subagentType)) return e.prompt
+  return `${e.prompt}\n\n${PROGRESS_NUDGE}`
 }
 
 // Category = the project folder the session runs in.
@@ -142,14 +144,47 @@ export const register: Register = (on, options) => {
   const open = new Map<string, Open>()
 
   on('session.start', async ($, e, next) => {
-    $.clock.every(10_000, () => $.ui.invalidate('ui.render'))
-    await $.command.register({
-      name: 'weekly',
-      description: 'Weekly limit used, split by project, model / effort and day',
+    // The tick refreshes the list, toasts what changed (a stuck agent included) and redraws.
+    $.clock.every(1000, async () => {
+      const list = await $.agent.list().catch(() => [])
+      if (list.length > 0) {
+        const now = await $.clock.now()
+        await update($, agents, a => mergeList(a, list, now))
+      }
+      await checkAgents($).catch(() => undefined)
+      await refreshDayCost($).catch(() => undefined)
+      $.ui.invalidate('ui.render')
     })
+    // The tool first: every subagent is told to call it. Each command has its own catch, so
+    // one the engine refuses cannot stop the rest of this hook.
+    await $.tool.register({
+      name: 'agent_progress',
+      description: 'Report how far a plan has got, for the agents pane: call it after each plan step.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          done: { type: 'number', description: 'Steps finished so far.' },
+          total: { type: 'number', description: 'Steps in the whole plan.' },
+          step: { type: 'string', description: 'A few words on the step just finished.' },
+        },
+        required: ['done', 'total'],
+      },
+      isDeferred: false,
+      isReadOnly: true,
+    })
+    await $.command
+      .register({ name: 'weekly', description: 'Weekly limit used, split by project, model / effort and day' })
+      .catch(() => undefined)
+    await $.command
+      .register({ name: 'dash', description: 'Choose what the dashboard shows and when it alerts' })
+      .catch(() => undefined)
+    await $.command
+      .register({ name: 'dash-agents', description: 'Show this chat\'s agents in a pane' })
+      .catch(() => undefined)
     await update($, ledger, () => null)
     const file = await loadLedger($)
     if (file) await update($, ledger, () => file)
+    await cleanUp($).catch(() => undefined)
     return next(e)
   })
 
@@ -172,15 +207,95 @@ export const register: Register = (on, options) => {
     }
   })
 
+  on('command.run', { command: 'dash-agents' }, async $ => {
+    await cleanUp($).catch(() => undefined)
+    await $.ui.open({ id: 'dashboard-agents', title: 'Dashboard agents' })
+    return { text: 'Agents pane opened.' }
+  }).catch(() => ({ text: 'Could not open the agents pane.' }))
+
+  on('command.run', { command: 'dash' }, async $ => {
+    await discardDraft($)
+    await $.ui.open({ id: 'dashboard-settings', title: 'Dashboard settings' })
+    return { text: 'Dashboard settings opened.' }
+  }).catch(() => ({ text: 'Could not open the dashboard settings.' }))
+
+  // What a chip of the settings pane posts (hooks/ui/settings-chip.tsx).
+  on('ui.message', async ($, e, next) => {
+    await onSettingsMessage($, e)
+    return next(e)
+  })
+
+  on('tool.run', { tool: PROGRESS_TOOL }, async ($, e) => {
+    const agentId = e.agentId
+    const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0)
+    if (agentId !== undefined) {
+      const total = count(e.total)
+      const plan = {
+        done: Math.min(count(e.done), total),
+        total,
+        step: typeof e.step === 'string' && e.step !== '' ? cut(e.step, 80) : undefined,
+      }
+      await update($, agents, a => onPlan(a, agentId, plan))
+    }
+    return { result: 'ok' }
+  })
+
   on('prompt.submit', async ($, e, next) => {
+    if (!e.isMeta) {
+      await cleanUp($).catch(() => undefined)
+      const n = await update($, promptCount, c => c + 1)
+      const text = cut((e.text.split('\n').find(l => l.trim() !== '') ?? '').replace(/\s+/g, ' ').trim(), 60)
+      const at = await $.clock.now()
+      await update($, prompts, p => Object.fromEntries(Object.entries({ ...p, [String(n)]: { text, at } }).slice(-50)))
+    }
     open.clear()
+    const finished = await read($, turn)
+    if (finished) await update($, lastTurn, () => finished)
     await update($, turn, () => null)
     return next(e)
   })
 
+  on('agent.spawn', async ($, e, next) => {
+    const r = await next({ ...e, prompt: await nudged($, e) })
+    // A resumed agent keeps its record; the next list merge shows it active again.
+    if (r.deny !== undefined || r.agentId === undefined || e.resume !== undefined) return r
+    const id = r.agentId
+    const kind: AgentKind = e.isTeammate ? 'teammate' : e.workflow ? 'workflow' : e.background ? 'background' : 'subagent'
+    const effort = (await $.agent.list().catch(() => [])).find(i => i.id === id)?.effort
+    const now = await $.clock.now()
+    const parent = e.parentAgentId === undefined ? undefined : (await read($, agents))[e.parentAgentId]
+    const promptIndex = parent?.promptIndex ?? (await read($, promptCount))
+    await update($, agents, a =>
+      onSpawn(a, {
+        id,
+        parentId: e.parentAgentId,
+        title: e.description,
+        type: e.subagentType,
+        kind,
+        model: r.model,
+        effort: effort === undefined ? undefined : String(effort),
+        promptIndex,
+        now,
+      }),
+    )
+    // Seeded so a fast agent still alerts: an agent missing from this map is only a baseline.
+    await update($, agentStates, s => ({ ...s, [id]: 'running' as const }))
+    return r
+  })
+
   on('turn.step', async function* ($, e, next) {
     const at = await $.clock.now()
-    const r = yield* next(e)
+    const requester = e.agentId
+    if (requester !== undefined) await update($, agents, a => onRequest(a, requester))
+    let r
+    try {
+      r = yield* next(e)
+    } finally {
+      if (requester !== undefined) {
+        const ended = await $.clock.now()
+        await update($, agents, a => onRequestEnd(a, requester, ended))
+      }
+    }
     const u = r.usage
     if (!u) return r
 
@@ -188,7 +303,21 @@ export const register: Register = (on, options) => {
     const total = totalIn(u)
     const p = priceOf(u.model)
     const stepCost = p ? stepUsd(u, p) : null
+    if (p && u.cache_read_input_tokens > 0) {
+      const saved = (u.cache_read_input_tokens * p.in * (1 - p.read)) / 1e6
+      await update($, cacheSaved, n => n + saved)
+    }
+    const agentId = e.agentId
+    if (agentId !== undefined) {
+      const now = await $.clock.now()
+      await update($, agents, a => onStep(a, agentId, u, u.model, now, e.effort === undefined ? undefined : String(e.effort)))
+    }
     const effort = String(e.effort ?? 'default')
+    // The band shows the last level a main request carried, whatever model comes next.
+    if (agentId === undefined && typeof e.effort === 'string' && e.effort !== (await read($, lastEffort))) {
+      await update($, lastEffort, () => e.effort as string)
+      await $.store.set('lastEffort', e.effort).catch(() => undefined)
+    }
 
     // 0. Weekly-limit points: whoever is running when the meter moves is charged.
     try {
@@ -214,7 +343,7 @@ export const register: Register = (on, options) => {
             ...L,
             last: wk.percentUsed,
             byProject: add(L.byProject, project, delta),
-            byModel: add(L.byModel, modelLabel(u.model, effort), delta),
+            byModel: add(L.byModel, modelEffort(u.model, effort), delta),
             byDay,
           }
         }
@@ -260,6 +389,7 @@ export const register: Register = (on, options) => {
     })
 
     if (key === 'main') {
+      await update($, baseTokens, base => base ?? total)
       const prevLast = await read($, last)
       const has1h = (u.ephemeral_1h_input_tokens ?? 0) > 0
       const has5m = (u.ephemeral_5m_input_tokens ?? 0) > 0
@@ -316,7 +446,46 @@ export const register: Register = (on, options) => {
         return out
       })
     }
-    return next(e)
+    const agentId = e.agentId
+    if (agentId !== undefined) {
+      const summary = summarize(e)
+      await update($, agents, a => onTool(a, agentId, e.tool, summary))
+    }
+    // The call stays open while next runs, so a long tool is not read as a stall.
+    try {
+      return await next(e)
+    } finally {
+      if (agentId !== undefined) {
+        const now = await $.clock.now()
+        await update($, agents, a => onToolDone(a, agentId, now))
+      }
+    }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const agentId = e.agentId
+    if (agentId !== undefined) {
+      const now = await $.clock.now()
+      await update($, agents, a =>
+        onEnd(a, agentId, {
+          answer: e.answer,
+          failed: e.reason === 'error' || e.reason === 'refusal',
+          isStopped: e.reason === 'aborted',
+          now,
+        }),
+      )
+    }
+    const r = await next(e)
+    const t = await read($, turn)
+    if (agentId === undefined) {
+      const l = await read($, last)
+      if (l && t) await $.store.set('seen', { last: l, turn: t }).catch(() => undefined)
+    }
+    if (agentId === undefined && e.reason === 'answer' && t) {
+      const alert = replyAlert(t.steps, t.usd, await loadSettings($))
+      if (alert) announce($, [alert])
+    }
+    return r
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
@@ -337,98 +506,23 @@ export const register: Register = (on, options) => {
     )
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const l = await read($, last)
-    if (e.props.hasSurvey || l === null) return next(e)
-    const t = await read($, turn)
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const lim = await read($, limits)
-    const L = await read($, ledger)
-    const hidden = await read($, isHidden)
-    const today = L?.byDay[dayOf(await $.clock.now())] ?? {}
-    const week = lim?.week ?? L?.last ?? null
+  on('ui.render', { component: 'Pane', requestId: 'dashboard-agents' }, ($, e) => renderAgentsPane($, e))
+  on('ui.render', { component: 'Pane', requestId: 'dashboard-settings' }, ($, e) => renderSettingsPane($, e))
 
-    // One bar for the whole weekly limit, cut into a coloured segment per project.
-    const names = Object.keys(L?.byProject ?? {}).sort()
-    const colorOf = (n: string) => PALETTE[names.indexOf(n) % PALETTE.length] as string
-    const parts = Object.entries(L?.byProject ?? {}).sort((a, b) => b[1] - a[1])
-    const tracked = parts.reduce((n, [, v]) => n + v, 0)
-    const other = Math.max(0, (week ?? 0) - tracked)
-    const free = Math.max(0, 100 - Math.max(week ?? 0, tracked))
-    const legend: { name: string; v: number; color: string; note: string }[] = [
-      ...parts.map(([name, v]) => ({
-        name,
-        v,
-        color: colorOf(name),
-        note: ` (today ${pct(today[name] ?? 0)})`,
-      })),
-      ...(other >= 0.05 ? [{ name: 'Not tracked', v: other, color: OTHER, note: '' }] : []),
-      { name: 'Free', v: free, color: FREE, note: '' },
-    ]
-
-    const left = l.at + (l.ttl === '1h' ? 3_600_000 : 300_000) - (await $.clock.now())
-    const p = priceOf(l.model)
-    const cached = p ? usd((l.ctx * p.in * p.read) / 1e6) : null
-    const uncached = p ? usd((l.ctx * p.in * (l.ttl === '1h' ? 2 : 1.25)) / 1e6) : null
-    const color = left <= 0 ? 'red' : left < 120_000 ? 'yellow' : 'green'
-    const prices =
-      cached === null || uncached === null
-        ? ''
-        : left > 0
-          ? ` · ${cached} -> ${uncached} (x${Number((((l.ttl === '1h' ? 2 : 1.25) / (p?.read ?? 1))).toFixed(1))})`
-          : ` · ${uncached}`
-
+  // The terminal's band goes under the prompt, in the hint line's place with the hint kept below it.
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    if (!(await isBelow($, e.surface))) return next(e)
+    const { Box } = $.ui.resolve(e)
+    const band = await renderBand($, e)
     return (
       <Box flexDirection="column">
-        <Text color={color}>
-          Cache: {left > 0 ? clock(left) : 'cold'}
-          {prices} for {k(l.ctx)}
-        </Text>
-        {t === null ? null : (
-          <Text dimColor>
-            Last prompt: {t.steps} steps · wrote {k(t.outTokens)} tokens (≈{k(t.shownTokens ?? 0)} shown) ·
-            tools returned {k(t.resultTokens)}
-            {t.usd === null ? '' : ` · ≈${usd(t.usd)}`} · {modelLabel(t.model, t.effort)}
-          </Text>
-        )}
-        {week === null ? null : hidden ? (
-          <Box>
-            <Button key="show" label="+" onPress={() => update($, isHidden, () => false)} />
-            <Text dimColor> Weekly limit {pct(week)}</Text>
-          </Box>
-        ) : (
-          <Box key="weekly-bar">
-            <Button key="hide" label="−" onPress={() => update($, isHidden, () => true)} />
-            <Text dimColor> Weekly {pct(week)} </Text>
-            <Box flexGrow={1}>
-              {legend.map(s =>
-                s.v >= 0.05 ? (
-                  <Box width={`${Math.min(100, s.v)}%`} backgroundColor={s.color}>
-                    <Text> </Text>
-                  </Box>
-                ) : null,
-              )}
-            </Box>
-            <Box
-              position="absolute"
-              top={-(legend.length + 2)}
-              left={4}
-              display="none"
-              hover={{ display: 'flex' }}
-              flexDirection="column"
-              borderStyle="round"
-              paddingX={1}
-            >
-              {legend.map(s => (
-                <Text>
-                  <Text color={s.color}>■</Text> {s.name} {pct(s.v)}
-                  {s.note}
-                </Text>
-              ))}
-            </Box>
-          </Box>
-        )}
+        {band}
+        {await next(e)}
       </Box>
     )
   })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) =>
+    e.props.hasSurvey || (await isBelow($, e.surface)) ? next(e) : renderBand($, e),
+  )
 }
