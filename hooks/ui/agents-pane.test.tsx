@@ -7,7 +7,7 @@ import { cells } from '../lib/format'
 import { CELL_PX, track, trackTerminal, barColor } from './look'
 
 const PANE = {
-  plugin: 'usage-dashboard',
+  plugin: 'dashboard',
   component: 'Pane',
   requestId: 'dashboard-agents',
   props: {

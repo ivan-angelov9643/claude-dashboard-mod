@@ -1,11 +1,11 @@
 {
-  "name": "usage-dashboard",
+  "name": "dashboard",
   "owner": { "name": "Ivan Angelov" },
   "plugins": [
     {
-      "name": "usage-dashboard",
+      "name": "dashboard",
       "source": "./",
-      "description": "Claude dashboard: cache countdown, context, model, agents pane, day and weekly cost, and alerts above the prompt"
+      "description": "Dashboard: cache countdown, context, model, agents pane, day and weekly cost, and alerts above the prompt"
     }
   ]
 }

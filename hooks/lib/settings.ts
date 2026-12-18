@@ -22,6 +22,8 @@ export type Settings = {
   // The colour set: Claude Code's own theme (auto), or always dark or light.
   appearance: Appearance
   custom: Layout
+  // The plan line above the band, drawn while the main chat reports a plan. It has no place in the layout.
+  plan: boolean
   rowFields: {
     model: boolean
     effort: boolean
@@ -67,6 +69,7 @@ export const DEFAULTS: Settings = {
   position: 'below',
   appearance: 'auto',
   custom: copyLayout(PRESETS.full),
+  plan: false,
   rowFields: { model: true, effort: true, progress: true, tokens: true, cost: true, elapsed: true },
   progressScope: 'notQuick',
   alerts: { reply: true, agentDone: true, agentFailed: true, needs: true, stuck: true, allDone: true, stopped: true },
@@ -94,21 +97,26 @@ export function toggleWidget(s: Settings, id: WidgetId): Settings {
 
 export type Way = 'left' | 'right' | 'up' | 'down'
 
-// Swaps a widget with its neighbour on the line, or with the widget at the same place of the line above or below.
+// Left and right swap a widget with its neighbour on the line. Up and down move it to the line above or below, at
+// the same place or at the end of a shorter line, and swap nothing.
 export function moveWidget(s: Settings, id: WidgetId, way: Way): Settings {
   const layout = copyLayout(layoutOf(s))
   const r = layout.findIndex(row => row.some(slot => slot.id === id))
   if (r < 0) return s
-  const i = layout[r]!.findIndex(slot => slot.id === id)
-  const [r2, i2] =
-    way === 'left' || way === 'right'
-      ? [r, i + (way === 'left' ? -1 : 1)]
-      : [r + (way === 'up' ? -1 : 1), Math.min(i, (layout[r + (way === 'up' ? -1 : 1)]?.length ?? 1) - 1)]
-  const here = layout[r]![i]!
-  const there = layout[r2!]?.[i2!]
-  if (there === undefined) return s
-  layout[r]![i] = there
-  layout[r2!]![i2!] = here
+  const row = layout[r]!
+  const i = row.findIndex(slot => slot.id === id)
+  if (way === 'left' || way === 'right') {
+    const j = i + (way === 'left' ? -1 : 1)
+    const there = row[j]
+    if (there === undefined) return s
+    row[j] = row[i]!
+    row[i] = there
+    return asCustom(s, layout)
+  }
+  const target = layout[r + (way === 'up' ? -1 : 1)]
+  if (target === undefined) return s
+  const [moved] = row.splice(i, 1)
+  target.splice(Math.min(i, target.length), 0, moved!)
   return asCustom(s, layout)
 }
 
@@ -157,6 +165,7 @@ export function normalizeSettings(raw: unknown): Settings {
     position: oneOf(r.position, ['above', 'below'], DEFAULTS.position),
     appearance: oneOf(r.appearance, ['auto', 'dark', 'light'], DEFAULTS.appearance),
     custom,
+    plan: bool(r.plan, DEFAULTS.plan),
     rowFields: Object.fromEntries(ROW_FIELDS.map(f => [f, bool(rf[f], DEFAULTS.rowFields[f])])) as Settings['rowFields'],
     progressScope: oneOf(r.progressScope, ['all', 'notQuick'], DEFAULTS.progressScope),
     alerts: Object.fromEntries(ALERTS.map(a => [a, bool(al[a], DEFAULTS.alerts[a])])) as Settings['alerts'],

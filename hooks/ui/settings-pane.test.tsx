@@ -6,7 +6,7 @@ import { PRESETS } from '../lib/settings'
 import { trackTerminal, barColor } from './look'
 
 const PANE = {
-  plugin: 'usage-dashboard',
+  plugin: 'dashboard',
   component: 'Pane',
   requestId: 'dashboard-settings',
   props: {
@@ -20,7 +20,7 @@ const PANE = {
 } as const
 
 const SURFACES = ['terminal', 'desktop'] as const
-const TOOL = 'mcp__usage-dashboard__agent_progress'
+const TOOL = 'mcp__dashboard__agent_progress'
 
 // The store is kept in memory; `saved()` reads back the settings the plugin wrote.
 const store = (on: On, entries: Record<string, unknown> = {}) => {
@@ -44,6 +44,10 @@ const click = async (ui: Mounted<any, 'Pane'>, id: string, prefix = 'w') => {
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: `${prefix}-${id}` })
 }
 
+// An option is a Client region where the surface has them (a click presses it), else a Button.
+const opt = async (ui: Mounted<any, 'Pane'>, key: string) =>
+  (await ui.find({ key: `o-${key}` })) ? click(ui, key, 'o') : ui.press({ key })
+
 const textsOf = async (ui: Mounted<any, 'Pane'>) =>
   ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text).join('')
 
@@ -53,18 +57,18 @@ const previewOf = async (ui: Mounted<any, 'Pane'>) => {
   return texts.slice(texts.indexOf('Preview')).split(/●|No unsaved|\[ Save \]/)[0]
 }
 
-// The chips, in the order the pane draws them.
+// The chips of the board, in the order the pane draws them; the plan bar's own frame is apart.
 const chipOrder = async (ui: Mounted<any, 'Pane'>) =>
   ((await ui.findAll({ type: 'Client' })) as { key?: string; props?: { key?: string } }[])
     .map(c => c.key ?? c.props?.key)
-    .filter((k): k is string => k?.startsWith('w-') === true)
+    .filter((k): k is string => k?.startsWith('w-') === true && k !== 'w-plan')
 
 test('a preset chip changes the draft; Save writes it', async ($, on) => {
   const { saved, entries } = paneStore(on)
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await textsOf(ui)).not.toMatch(/Cache timer: /)
-    await ui.press({ key: 'preset-compact' })
+    await opt(ui, 'preset-compact')
     expect(entries.settings).toBeUndefined()
     await ui.press({ key: 'save' })
     expect(saved()).toMatchObject({ preset: 'compact' })
@@ -116,12 +120,12 @@ test('the arrows move a picked widget in the draft, swapping places; the store i
   await ui.press({ key: 'save' })
   const { custom } = saved() as { custom: Slots }
   expect(slotIds(custom)).toEqual([
-    ['cachePrice', 'hint', 'ctx', 'model'],
-    ['agents', 'cacheTimer', 'weekly', 'dayCost'],
+    ['cachePrice', 'ctx', 'model'],
+    ['agents', 'cacheTimer', 'hint', 'weekly', 'dayCost'],
     ['lastPrompt', 'project'],
   ])
   // The switches travel with their widgets.
-  expect(slotFlags(custom)).toEqual([[1, 0, 1, 1], [1, 1, 0, 1], [1, 1]])
+  expect(slotFlags(custom)).toEqual([[1, 1, 1], [1, 1, 0, 0, 1], [1, 1]])
   await ui.unmount()
 })
 
@@ -151,7 +155,7 @@ test('Cancel throws the draft away', async ($, on) => {
     await click(ui, 'ctx')
     await ui.key({ key: ' ', in: 'w-ctx' })
     await ui.press({ key: 'tab-behavior' })
-    await ui.press({ key: 'ding' })
+    await opt(ui, 'ding')
     expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeDefined()
     await ui.press({ key: 'cancel' })
     expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeUndefined()
@@ -184,14 +188,14 @@ test('a focused chip answers the arrows, space, S and C, and no letter moves it'
 test('a save keeps the filter and the sort the agents pane set meanwhile', async ($, on) => {
   const { saved, entries } = paneStore(on, { settings: { preset: 'full' } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'preset-minimal' })
+  await opt(ui, 'preset-minimal')
   entries.settings = { preset: 'full', filter: 'failed', sort: 'cost' }
   await ui.press({ key: 'save' })
   expect(saved()).toMatchObject({ preset: 'minimal', filter: 'failed', sort: 'cost' })
   await ui.unmount()
 })
 
-test('up on the first line leaves the widget where it is; down swaps it with the one below', async ($, on) => {
+test('up on the first line leaves the widget where it is; down moves it to the line below, swapping nothing', async ($, on) => {
   const { saved } = paneStore(on, { settings: { preset: 'full' } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await click(ui, 'cacheTimer')
@@ -200,8 +204,32 @@ test('up on the first line leaves the widget where it is; down swaps it with the
   await ui.key({ key: 'down', in: 'w-cacheTimer' })
   await ui.press({ key: 'save' })
   const { custom } = saved() as { custom: Slots }
-  expect(slotIds(custom)[1]).toEqual(['cacheTimer', 'hint', 'weekly', 'dayCost'])
-  expect(slotFlags(custom)[1]).toEqual([1, 0, 0, 1])
+  expect(slotIds(custom)[0]).toEqual(['cachePrice', 'ctx', 'model'])
+  expect(slotIds(custom)[1]).toEqual(['cacheTimer', 'agents', 'hint', 'weekly', 'dayCost'])
+  expect(slotFlags(custom)[1]).toEqual([1, 1, 0, 0, 1])
+  await ui.unmount()
+})
+
+test('a saved custom layout stays the selection, and picking Custom again brings it back, not the preset shown', async ($, on) => {
+  const { saved } = paneStore(on, { settings: { preset: 'full' } })
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await click(ui, 'cacheTimer')
+  await ui.key({ key: 'right', in: 'w-cacheTimer' })
+  await ui.press({ key: 'save' })
+  const first = saved() as { preset: string; custom: Slots }
+  expect(first.preset).toBe('custom')
+  await ui.unmount()
+
+  // A later session: still on Custom. Another preset, then Custom, then Save keeps the same layout.
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await opt(ui, 'preset-compact')
+  await opt(ui, 'preset-custom')
+  await ui.press({ key: 'save' })
+  const second = saved() as { preset: string; custom: Slots }
+  expect(second.preset).toBe('custom')
+  expect(slotIds(second.custom)).toEqual(slotIds(first.custom))
+  expect(slotFlags(second.custom)).toEqual(slotFlags(first.custom))
+  expect(slotIds(second.custom)[0]?.slice(0, 2)).toEqual(['cachePrice', 'cacheTimer'])
   await ui.unmount()
 })
 
@@ -212,11 +240,11 @@ test('a preset only changes the on and off of the widgets, which stay struck thr
     const order = await chipOrder(ui)
     expect(order).toHaveLength(10)
     expect((await chipOf(ui, 'project'))?.props.strikethrough).toBe(false)
-    await ui.press({ key: 'preset-compact' })
+    await opt(ui, 'preset-compact')
     expect(await chipOrder(ui)).toEqual(order)
     expect((await chipOf(ui, 'project'))?.props.strikethrough).toBe(true)
     expect((await chipOf(ui, 'cachePrice'))?.props.strikethrough).toBe(false)
-    await ui.press({ key: 'preset-minimal' })
+    await opt(ui, 'preset-minimal')
     expect(await chipOrder(ui)).toHaveLength(10)
     expect((await chipOf(ui, 'cachePrice'))?.props.strikethrough).toBe(true)
     expect((await chipOf(ui, 'agents'))?.props.strikethrough).toBe(false)
@@ -295,10 +323,11 @@ test('the terminal draws tabs as a bar, choices as radio rows and the actions as
   expect(at(' Agents ')).toMatchObject({ dimColor: true })
   expect(await ui.find({ key: 'tabs-rule' })).toBeDefined()
   // The selected option is accent and bold, the others plain: dim is for the captions.
-  expect(at('Full')).toMatchObject({ color: '#22d3ee', bold: true })
-  expect(at('Compact')?.dimColor).toBeUndefined()
-  expect(at('Under the prompt')).toMatchObject({ bold: true })
-  expect(at('Above')).toBeDefined()
+  const optionOf = async (k: string) => (await ui.find({ key: `o-${k}` })) as { props: { props?: { isOn: boolean } } } | undefined
+  // The selected option is accent and bold, the others plain; each is a region that takes S and C.
+  expect((await optionOf('preset-full'))?.props.props).toMatchObject({ label: 'Full', isOn: true, color: '#22d3ee' })
+  expect((await optionOf('preset-compact'))?.props.props).toMatchObject({ isOn: false })
+  expect((await optionOf('position-below'))?.props.props).toMatchObject({ label: 'Under the prompt', isOn: true })
   expect(at('PRESET')).toMatchObject({ dimColor: true })
   expect(at('POSITION')).toMatchObject({ dimColor: true })
   expect(await ui.find({ key: 'save' })).toBeDefined()
@@ -482,11 +511,11 @@ test('the model chip and the preview show the model with the last effort, even w
 test('the terminal band position is a draft choice: Save stores it, the default is under the prompt', async ($, on) => {
   const { saved, entries } = paneStore(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'position-above' })
+  await opt(ui, 'position-above')
   expect(entries.settings).toBeUndefined()
   await ui.press({ key: 'save' })
   expect(saved()).toMatchObject({ position: 'above' })
-  await ui.press({ key: 'position-below' })
+  await opt(ui, 'position-below')
   await ui.press({ key: 'cancel' })
   expect(saved()).toMatchObject({ position: 'above' })
   await ui.unmount()
@@ -538,7 +567,7 @@ test('the arrows only select a field and space turns it off in place; Save write
     await ui.key({ key: 'left', in: 'f-model' })
     // Selecting changes nothing and the chips stay where they are.
     expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeUndefined()
-    expect((await ui.findAll({ type: 'Client' }) as { key?: string; props?: { key?: string } }[]).map(c => c.key ?? c.props?.key)).toEqual(
+    expect((await ui.findAll({ type: 'Client' }) as { key?: string; props?: { key?: string } }[]).map(c => c.key ?? c.props?.key).filter(k => k?.startsWith('f-'))).toEqual(
       FIELDS.filter(f => !(f === 'progress' && surface === 'desktop')).map(f => `f-${f}`),
     )
     // Space acts on the selected field (effort), even though the keys sit with the chip clicked.
@@ -622,7 +651,7 @@ test('where a surface has no Client regions the Rows tab has a toggle button per
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'tab-rows' })
   expect(await previewOf(ui)).toContain('0.42')
-  await ui.press({ key: 'field-cost' })
+  await opt(ui, 'field-cost')
   expect(await previewOf(ui)).not.toContain('0.42')
   expect(entries.settings).toEqual({ preset: 'full' })
   await ui.press({ key: 'cancel' })
@@ -635,7 +664,7 @@ test('the toggles change the draft; Save writes scope, row fields, alerts and th
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ key: 'scope-all' })).toBeUndefined()
   await ui.press({ key: 'tab-rows' })
-  await ui.press({ key: 'scope-all' })
+  await opt(ui, 'scope-all')
   await click(ui, 'model', 'f')
   await ui.key({ key: 'right', in: 'f-model' })
   await ui.key({ key: 'right', in: 'f-model' })
@@ -643,8 +672,8 @@ test('the toggles change the draft; Save writes scope, row fields, alerts and th
   await ui.key({ key: 'right', in: 'f-model' })
   await ui.key({ key: ' ', in: 'f-model' })
   await ui.press({ key: 'tab-behavior' })
-  await ui.press({ key: 'alert-stuck' })
-  await ui.press({ key: 'ding' })
+  await opt(ui, 'alert-stuck')
+  await opt(ui, 'ding')
   expect(entries.settings).toBeUndefined()
   await ui.press({ key: 'save' })
   expect(saved()).toMatchObject({
@@ -659,7 +688,7 @@ test('the toggles change the draft; Save writes scope, row fields, alerts and th
 test('stored settings of a broken shape draw the defaults', async ($, on) => {
   paneStore(on, { settings: 'nonsense' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ key: 'preset-full' })).toBeDefined()
+  expect(await ui.find({ key: 'o-preset-full' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -756,7 +785,7 @@ test('the agent_progress tool is registered and sets the calling agent\'s plan',
   expect(r).toMatchObject({ result: 'ok' })
 
   const ui = await $.ui.mount({
-    plugin: 'usage-dashboard',
+    plugin: 'dashboard',
     surface: 'terminal',
     component: 'Pane',
     requestId: 'dashboard-agents',
@@ -797,8 +826,7 @@ test('a finished agent toasts once and dings', async ($, on) => {
   await finish($, { reason: 'answer', agentId: 'a1' })
   await w.clock.advance(1000)
   expect(w.toasts.filter(t => t.startsWith('✅ Look around'))).toHaveLength(1)
-  expect(w.dings).toEqual([{ asset: 'assets/ding.wav' }, { asset: 'assets/ding.wav' }].slice(0, w.dings.length))
-  expect(w.dings.length).toBeGreaterThan(0)
+  expect(w.dings).toEqual([{ asset: 'assets/ding.wav' }])
   await w.clock.advance(5000)
   expect(w.toasts.filter(t => t.startsWith('✅ Look around'))).toHaveLength(1)
 })
@@ -849,7 +877,33 @@ test('the main reply toasts its steps and cost', async ($, on) => {
   for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 1 })) void _
   await finish($, { reason: 'answer' })
   expect(w.toasts.some(t => /^✅ Claude replied · 🔁 1 · 💰 /.test(t))).toBe(true)
-  expect(w.dings.length).toBeGreaterThan(0)
+  // The chat's own reply has its own, fuller chime.
+  expect(w.dings).toEqual([{ asset: 'assets/reply.wav' }])
+})
+
+test('on Windows the sound plays through PowerShell, and the engine player takes over when that fails', async ($, on) => {
+  const w = world(on)
+  on('session.info', () => ({ value: { platform: 'windows' } }) as never)
+  let exitCode = 0
+  const ran: string[][] = []
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode, stdout: '', stderr: '' } } as never
+  })
+  await start($)
+  await spawn($)
+  await finish($, { reason: 'answer', agentId: 'a1' })
+  await w.clock.advance(1000)
+  expect(ran).toHaveLength(1)
+  expect(ran[0]?.slice(0, 3)).toEqual(['powershell', '-NoProfile', '-NonInteractive'])
+  expect(ran[0]?.[4]).toMatch(/SoundPlayer '.*assets\\ding\.wav'/)
+  expect(w.dings).toHaveLength(0)
+  exitCode = 1
+  await spawn($)
+  await finish($, { reason: 'answer', agentId: 'a2' })
+  await w.clock.advance(1000)
+  expect(ran.length).toBeGreaterThan(1)
+  expect(w.dings).toEqual([{ asset: 'assets/ding.wav' }])
 })
 
 test('space on an off widget turns it on where it stands, once', async ($, on) => {
@@ -867,7 +921,7 @@ test('space on an off widget turns it on where it stands, once', async ($, on) =
 
 const agentsPane = ($: Ctx) =>
   $.ui.mount({
-    plugin: 'usage-dashboard',
+    plugin: 'dashboard',
     surface: 'terminal',
     component: 'Pane',
     requestId: 'dashboard-agents',
@@ -1043,4 +1097,66 @@ test('a prompt runs the cleanup, then not again for 12 hours', async ($, on) => 
   await w.clock.advance(12 * HOUR)
   await submitPrompt($, 'next day')
   expect(idsOf(held)).toEqual([])
+})
+
+test('the plan bar is a chip in a frame of its own: space switches it, the arrows do not move it, Save writes it', async ($, on) => {
+  const { saved } = paneStore(on, { settings: { preset: 'full' } })
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'plan-frame' })).toBeDefined()
+    expect((await chipOf(ui, 'plan'))?.props.strikethrough).toBe(true)
+    expect(await ui.find({ key: 'w-plan' })).toBeDefined()
+    await click(ui, 'plan')
+    expect(await textsOf(ui)).toMatch(/Plan bar: Plan progress on its own line/)
+    // The arrows leave it where it is, and the layout alone.
+    await ui.key({ key: 'right', in: 'w-plan' })
+    await ui.key({ key: 'down', in: 'w-plan' })
+    expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeUndefined()
+    await ui.key({ key: ' ', in: 'w-plan' })
+    expect((await chipOf(ui, 'plan'))?.props.strikethrough).toBe(false)
+    // The preview draws the band's own bar: a thin Svg on the desktop, ▰▱ runs on the terminal.
+    if (surface === 'desktop') expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('plan')
+    else expect(await previewOf(ui)).toMatch(/📋 3\/5.*▰.*▱.*Reading code/)
+    expect(await previewOf(ui)).toMatch(/Reading code/)
+    await ui.press({ key: 'save' })
+    expect(saved()).toMatchObject({ plan: true })
+    expect((saved() as { custom: Slots }).custom.flat().map(s => s.id)).not.toContain('plan')
+    await ui.key({ key: ' ', in: 'w-plan' })
+    await ui.press({ key: 'save' })
+    expect(saved()).toMatchObject({ plan: false })
+    await ui.unmount()
+  }
+})
+
+test('THEME is the desktop app\'s row and POSITION the terminal\'s, and no other row depends on the surface', async ($, on) => {
+  paneStore(on, { settings: { preset: 'full' } })
+  const rows = async (surface: 'terminal' | 'desktop') => {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const texts = await textsOf(ui)
+    const keys = ['o-preset-full', 'o-appearance-auto', 'o-position-below'].map(k => k)
+    const found = await Promise.all(keys.map(async k => (await ui.find({ key: k })) !== undefined))
+    await ui.unmount()
+    return { texts, found }
+  }
+  const terminal = await rows('terminal')
+  expect(terminal.found).toEqual([true, false, true])
+  expect(terminal.texts).toMatch(/POSITION/)
+  expect(terminal.texts).not.toMatch(/THEME|COLOURS/)
+  const desktop = await rows('desktop')
+  expect(desktop.found).toEqual([true, true, false])
+  expect(desktop.texts).toMatch(/THEME/)
+  expect(desktop.texts).not.toMatch(/POSITION|COLOURS/)
+})
+
+test('an option is a region of its own: a click presses it, then S saves and C cancels without a chip picked', async ($, on) => {
+  const { entries } = paneStore(on, { settings: { preset: 'full' } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await click(ui, 'position-above', 'o')
+  expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeDefined()
+  await ui.key({ key: 'c', in: 'o-position-above' })
+  expect(await ui.find({ type: 'Text', text: /Unsaved changes/ })).toBeUndefined()
+  await ui.key({ key: ' ', in: 'o-position-above' })
+  await ui.key({ key: 's', in: 'o-position-above' })
+  expect((entries.settings as { position: string }).position).toBe('above')
+  await ui.unmount()
 })

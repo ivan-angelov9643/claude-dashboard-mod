@@ -7,7 +7,7 @@ import type { Agents } from '../lib/agents'
 import { CELL_PX, track, trackTerminal, barSvg } from './look'
 
 const BAND = {
-  plugin: 'usage-dashboard',
+  plugin: 'dashboard',
   component: 'AbovePrompt',
   requestId: 'band',
   props: {
@@ -72,17 +72,16 @@ test('band shows context as tokens of the window, and a pressed cache figure sho
   // The terminal draws ▰▱ glyphs, 1 column each, the fill in the level colour and the track dim; the
   // desktop a thin rounded Svg bar beside the figure.
   const term = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await term.find({ type: 'Text', text: /🧠 206k\/400k/ })).toBeDefined()
-  const runs = ((await term.find({ type: 'Text', text: /🧠/ }))?.children ?? []).filter(
-    (c): c is { props: { color?: string }; children: string[] } => typeof c === 'object' && c !== null && 'props' in c,
-  )
-  const glyphs = runs.filter(r => /^[▰▱]+$/.test(r.children.join('')))
-  expect(glyphs.map(r => r.props.color)).toEqual(['#4ade80', trackTerminal()])
-  expect(glyphs.map(r => r.children.join(''))).toEqual(['▰▰▰', '▱▱▱'])
+  expect(await term.find({ type: 'Text', text: /^🧠/ })).toBeDefined()
+  expect(await term.find({ type: 'Text', text: /^206k\/400k$/ })).toBeDefined()
+  const fill = await term.find({ type: 'Text', text: /^▰+$/ })
+  const rest = await term.find({ type: 'Text', text: /^▱+$/ })
+  expect([fill?.props.color, rest?.props.color]).toEqual(['#4ade80', trackTerminal()])
+  expect([fill?.text, rest?.text]).toEqual(['▰▰▰', '▱▱▱'])
   await term.unmount()
 
   const desk = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await desk.find({ type: 'Text', text: /🧠 206k\/400k/ })).toBeDefined()
+  expect(await desk.find({ type: 'Text', text: /^206k\/400k$/ })).toBeDefined()
   expect(await desk.find({ type: 'Text', text: /▰|▱/ })).toBeUndefined()
   const svg = (await desk.find({ type: 'Svg' }))?.props as { source: string } | undefined
   expect(svg?.source).toBe(barSvg(Array.from({ length: 10 }, (_, i) => i < 5), '#4ade80'))
@@ -208,7 +207,8 @@ test('a fresh session draws the model, the last prompt and a cold cache from the
   on('store.get', (_, e) => ({ value: e.key === 'seen' ? SEEN : e.key === 'settings' ? ABOVE : undefined }))
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect(await ui.find({ type: 'Text', text: /✨ Sonnet 5\.5 Med/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Sonnet 5\.5$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Med/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /🔁3 💬1\.2k 🔧5\.0k 💵\$0\.50/ })).toBeDefined()
     expect((await ui.find({ key: 'cacheTimer' }))?.text).toBe('🧊 cold')
     await ui.unmount()
@@ -220,7 +220,8 @@ test('the current model shows with no stored turn, with the last effort even fro
   on('store.get', (_, e) => ({ value: e.key === 'seen' ? SEEN : e.key === 'settings' ? ABOVE : undefined }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /✨ Opus 5\.5 Med/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Med/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -247,7 +248,8 @@ test('a narrow band cuts the model, effort and project with an ellipsis and wrap
   const at = (bodyColumns: number) => ({ ...BAND, props: { ...BAND.props, bodyColumns } })
   for (const surface of SURFACES) {
     const wide = await $.ui.mount({ ...BAND, surface })
-    expect(await wide.find({ type: 'Text', text: /✨ Sonnet 5\.5 Medium$/ })).toBeDefined()
+    expect(await wide.find({ type: 'Text', text: /^Sonnet 5\.5$/ })).toBeDefined()
+    expect(await wide.find({ type: 'Text', text: /^Medium$/ })).toBeDefined()
     // The desktop draws a file:// link as plain text.
     const folder = async (ui: typeof wide) => (await ui.find({ type: 'Link' }))?.text ?? (await ui.find({ type: 'Text', text: /📁/ }))?.text
     expect(await folder(wide)).toBe('📁 a-very-long-project-folder-name')
@@ -255,7 +257,8 @@ test('a narrow band cuts the model, effort and project with an ellipsis and wrap
 
     // 23 columns: 16 for a widget. "✨ " leaves 13 for "Sonnet 5.5 Med": the effort goes first.
     const narrow = await $.ui.mount({ ...at(23), surface })
-    expect((await narrow.find({ type: 'Text', text: /✨/ }))?.text).toBe('✨ Sonnet 5.5 M…')
+    expect(await narrow.find({ type: 'Text', text: /^Sonnet 5\.5$/ })).toBeDefined()
+    expect(await narrow.find({ type: 'Text', text: /^M…$/ })).toBeDefined()
     expect(await folder(narrow)).toBe('📁 a-very-long-…')
     // The row wraps its widgets, and each Text ends in an ellipsis when the engine runs out of room.
     expect(JSON.stringify(await narrow.drawn())).toContain('"flexWrap":"wrap"')
@@ -264,7 +267,7 @@ test('a narrow band cuts the model, effort and project with an ellipsis and wrap
 
     // 17 columns: 10 for a widget, so "✨ " leaves 7 and the model's own letters go.
     const tiny = await $.ui.mount({ ...at(17), surface })
-    expect((await tiny.find({ type: 'Text', text: /✨/ }))?.text).toBe('✨ Sonnet…')
+    expect(await tiny.find({ type: 'Text', text: /^Sonnet…$/ })).toBeDefined()
     await tiny.unmount()
   }
 })
@@ -281,7 +284,7 @@ test('the figures of one widget are split by plain spaces, no dot', async ($, on
 })
 
 const HINT = {
-  plugin: 'usage-dashboard',
+  plugin: 'dashboard',
   component: 'PromptHint',
   requestId: 'hint',
   props: { isDraft: false, isWorking: false, hint: '? for shortcuts' },
@@ -429,4 +432,203 @@ test('the day cost is asked once a minute however often the band draws', async (
   expect(urls).toHaveLength(1)
   await clock.advance(61_000)
   expect(urls).toHaveLength(2)
+})
+
+test('a click on the model sets the next model, a click on the effort runs /effort with the next level', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'seen' ? SEEN : e.key === 'settings' ? ABOVE : undefined }))
+  const row = { key: 'model', label: 'Model', kind: 'choice' as const, value: 'sonnet', options: ['default', 'sonnet', 'opus'], provider: { plugin: 'engine', tier: 'user' as const }, isLocked: false }
+  on('config.list', () => ({ value: [row] }))
+  const ran: unknown[] = []
+  on('command.run', (_, e) => {
+    ran.push([e.command, e.args])
+    return { text: '' }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'model' })
+  await ui.press({ key: 'effort' })
+  await ui.press({ key: 'effort' })
+  expect(ran).toEqual([['model', 'opus'], ['effort', 'high'], ['effort', 'xhigh']])
+  await ui.unmount()
+})
+
+test('a model other than the last request starts with a cold cache, though the engine says warm', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'seen' ? SEEN : e.key === 'settings' ? ABOVE : undefined }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: { tokens: 20_000, window: 200_000, percent: 10 },
+      cost: { usd: 1 },
+      promptCache: { isWarm: true, expiresAt: NOW + 60_000 * 43, ttl: '1h' },
+    },
+  }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ key: 'cacheTimer' }))?.text).toBe('🧊 cold')
+  await ui.unmount()
+})
+
+test('the gateway prefix on the last request model does not make the same model cold', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  const seen = { ...SEEN, last: { ...SEEN.last, model: 'system.ai.claude-opus-5-5' } }
+  on('store.get', (_, e) => ({ value: e.key === 'seen' ? seen : e.key === 'settings' ? ABOVE : undefined }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: { tokens: 20_000, window: 200_000, percent: 10 },
+      cost: { usd: 1 },
+      promptCache: { isWarm: true, expiresAt: NOW + 60_000 * 43, ttl: '1h' },
+    },
+  }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ key: 'cacheTimer' }))?.text).not.toBe('🧊 cold')
+  await ui.unmount()
+})
+
+test('the context click sets the next auto-compact window, and the bar measures against it', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'seen' ? SEEN : e.key === 'settings' ? ABOVE : undefined }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: { tokens: 100_000, window: 1_000_000, percent: 10, breakdown: { rawMaxTokens: 400_000 } as never },
+      cost: { usd: 1 },
+    },
+  }))
+  on('env.set', () => ({ value: {} }))
+  const ran: unknown[] = []
+  on('command.run', (_, e) => {
+    ran.push([e.command, e.args])
+    return { text: '' }
+  })
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /^100k\/400k$/ })).toBeDefined()
+    await ui.press({ key: 'ctx' })
+    await ui.unmount()
+  }
+  expect(ran).toEqual([
+    ['autocompact', '600k'],
+    ['autocompact', '600k'],
+  ])
+})
+
+test('a context past the chosen auto-compact window reads over it with a full bar', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? ABOVE : undefined }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: { tokens: 209_000, window: 1_000_000, percent: 21, breakdown: { rawMaxTokens: 200_000 } as never },
+      cost: { usd: 1 },
+    },
+  }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^209k\/200k$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^▰+$/ }))?.text).toBe('▰▰▰▰▰▰')
+  await ui.unmount()
+})
+
+const PROGRESS = 'mcp__dashboard__agent_progress'
+const PLAN_ON = { position: 'above', plan: true }
+
+test('the plan is a line of its own on top: the count and bar in a third, the step in the rest, nothing before a plan', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? PLAN_ON : undefined }))
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /📋/ })).toBeUndefined()
+    expect(await $.tool.call({ tool: PROGRESS, done: 2, total: 5, step: 'Reading the code' })).toMatchObject({ result: 'ok' })
+    expect(await ui.find({ type: 'Text', text: /^2\/5$/ })).toBeDefined()
+    // The step follows the bar after one space.
+    expect(await ui.find({ type: 'Text', text: /^ Reading the code$/ })).toBeDefined()
+    // The bar is twice the others' length: 12 cells on the terminal, 20 on the desktop.
+    if (surface === 'terminal') {
+      expect((await ui.find({ type: 'Text', text: /^▰+$/ }))?.text).toBe('▰▰▰▰▰')
+      expect((await ui.find({ type: 'Text', text: /^▱+$/ }))?.text).toBe('▱▱▱▱▱▱▱')
+    } else {
+      expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('plan')
+    }
+    await $.tool.call({ tool: PROGRESS, done: 0, total: 0 })
+    await ui.unmount()
+  }
+})
+
+test('a finished plan stays 5 minutes, a running one 30 without a report, then the line leaves the band', async ($, on) => {
+  let now = NOW
+  on('clock.now', () => ({ value: now }))
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? PLAN_ON : undefined }))
+  const gone = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const found = await ui.find({ type: 'Text', text: /📋/ })
+    await ui.unmount()
+    return found === undefined
+  }
+  await $.tool.call({ tool: PROGRESS, done: 1, total: 0 })
+  expect(await gone()).toBe(true)
+  // Over total is capped: the finished bar and its step stay for 5 minutes.
+  await $.tool.call({ tool: PROGRESS, done: 9, total: 4, step: 'All done' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^4\/4$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^ All done$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^▰+$/ }))?.text).toBe('▰'.repeat(12))
+  await ui.unmount()
+  now += 4 * 60_000
+  expect(await gone()).toBe(false)
+  now += 2 * 60_000
+  expect(await gone()).toBe(true)
+  // A running plan is kept for 30 minutes after its last report.
+  await $.tool.call({ tool: PROGRESS, done: 1, total: 3 })
+  now += 29 * 60_000
+  expect(await gone()).toBe(false)
+  now += 2 * 60_000
+  expect(await gone()).toBe(true)
+})
+
+test('a new prompt clears the plan, an engine-injected one does not', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? PLAN_ON : undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.tool.call({ tool: PROGRESS, done: 2, total: 5 })
+  await $.prompt.submit({ text: 'a task finished', wait: false, origin: { kind: 'composer' }, isMeta: true })
+  expect(await ui.find({ type: 'Text', text: /^2\/5$/ })).toBeDefined()
+  await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
+  expect(await ui.find({ type: 'Text', text: /📋/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the main chat is asked for plan reports only while the plan widget is on', async ($, on) => {
+  const stored: { settings?: object } = { settings: PLAN_ON }
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? stored.settings : undefined }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const sections = async () =>
+    (await $.prompt.compose({ model: 'claude-sonnet-5-5', promptModel: 'claude-sonnet-5-5', surfaces: [], tools: [], outputStyle: null, traits: [] })).sections.map(s => s.text)
+  expect((await sections()).some(t => t.includes('agent_progress'))).toBe(true)
+  stored.settings = { position: 'above', plan: false }
+  expect((await sections()).some(t => t.includes('agent_progress'))).toBe(false)
+})
+
+test('on a narrow band the count and the whole bar stay, and only the step can be cut', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', (_, e) => ({ value: e.key === 'settings' ? PLAN_ON : undefined }))
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 40 }, surface })
+    await $.tool.call({ tool: PROGRESS, done: 3, total: 5, step: 'Reading the code in the long way round' })
+    expect(await ui.find({ type: 'Text', text: /^3\/5$/ })).toBeDefined()
+    if (surface === 'terminal') {
+      expect((await ui.find({ type: 'Text', text: /^▰+$/ }))?.text).toBe('▰'.repeat(7))
+      expect((await ui.find({ type: 'Text', text: /^▱+$/ }))?.text).toBe('▱'.repeat(5))
+    }
+    const step = await ui.find({ type: 'Text', text: /Reading the code/ })
+    expect(JSON.stringify(step)).toContain('truncate-end')
+    await $.tool.call({ tool: PROGRESS, done: 0, total: 0 })
+    await ui.unmount()
+  }
 })

@@ -11,23 +11,27 @@ import { priceOf } from '../lib/price'
 import { readSeen } from '../lib/seen'
 import { bandLines, normalizeSettings } from '../lib/settings'
 import type { WidgetId } from '../lib/settings'
-import { barRuns, barSvg, frame, tally } from './look'
+import { barRuns, barSvg, CELL_PX, frame, tally } from './look'
 
 // The same keys register.tsx writes.
-const last = atom({ plugin: 'usage-dashboard', key: 'last' } as const, null)
-const turn = atom({ plugin: 'usage-dashboard', key: 'turn' } as const, null)
-const limits = atom({ plugin: 'usage-dashboard', key: 'limits' } as const, null)
-const ledger = atom({ plugin: 'usage-dashboard', key: 'ledger' } as const, null)
-const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
-const lastTurn = atom({ plugin: 'usage-dashboard', key: 'lastTurn' } as const, null)
-const baseTokens = atom({ plugin: 'usage-dashboard', key: 'baseTokens' } as const, null)
-const cacheSaved = atom({ plugin: 'usage-dashboard', key: 'cacheSaved' } as const, 0)
-const hintShown = atom({ plugin: 'usage-dashboard', key: 'isHintShown' } as const, false)
+const last = atom({ plugin: 'dashboard', key: 'last' } as const, null)
+const turn = atom({ plugin: 'dashboard', key: 'turn' } as const, null)
+const limits = atom({ plugin: 'dashboard', key: 'limits' } as const, null)
+const ledger = atom({ plugin: 'dashboard', key: 'ledger' } as const, null)
+const agents = atom({ plugin: 'dashboard', key: 'agents' } as const, {})
+const lastTurn = atom({ plugin: 'dashboard', key: 'lastTurn' } as const, null)
+const baseTokens = atom({ plugin: 'dashboard', key: 'baseTokens' } as const, null)
+const cacheSaved = atom({ plugin: 'dashboard', key: 'cacheSaved' } as const, 0)
+const hintShown = atom({ plugin: 'dashboard', key: 'isHintShown' } as const, false)
 // The last effort a main request carried; it outlives a change of model.
-const lastEffort = atom({ plugin: 'usage-dashboard', key: 'lastEffort' } as const, null)
+const lastEffort = atom({ plugin: 'dashboard', key: 'lastEffort' } as const, null)
 
 // The gateway's figure for today and when it was asked; refreshDayCost fills it, drawing only reads it.
-const dayCost = atom({ plugin: 'usage-dashboard', key: 'dayCost' } as const, null)
+const dayCost = atom({ plugin: 'dashboard', key: 'dayCost' } as const, null)
+const mainPlan = atom({ plugin: 'dashboard', key: 'mainPlan' } as const, null)
+// A plan nobody has reported on for this long is dropped from the band; a finished one stays for 5 minutes.
+const PLAN_STALE_MS = 30 * 60_000
+const PLAN_DONE_MS = 5 * 60_000
 const DAY_COST_MS = 60_000
 
 // Segment colours, by a project's place in the alphabetical list, so they stay put.
@@ -87,6 +91,52 @@ export async function refreshDayCost($: EngineInterface) {
   const token = str(env.ANTHROPIC_AUTH_TOKEN) ?? str(await $.env.get('ANTHROPIC_AUTH_TOKEN').catch(() => undefined))
   const day = await fetchDay(baseUrl, token, (url, init) => $.http.fetch(url, init), new Date(now))
   if (day !== null) await update($, dayCost, () => ({ at: now, usd: day.usd, ...(day.capUsd === undefined ? {} : { capUsd: day.capUsd }) }))
+}
+
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+const MODELS = ['sonnet', 'opus', 'haiku']
+
+const sameModel = (a: string, b: string) => {
+  const [x, y] = [a, b].map(id => id.toLowerCase())
+  return x !== undefined && y !== undefined && (x.includes(y) || y.includes(x))
+}
+
+// "sonnet", "opus" or "haiku" for a model id ("claude-opus-5-5", "system.ai.claude-opus-5-5").
+const baseOf = (id: string) => MODELS.find(m => id.toLowerCase().includes(m))
+
+// A click on the model runs /model with the next one: what the person types, so the live session changes.
+async function cycleModel($: EngineInterface, modelId: string) {
+  const at = MODELS.indexOf(baseOf(modelId) ?? '')
+  const next = MODELS[(at + 1) % MODELS.length] ?? 'sonnet'
+  await $.command.run({ command: 'model', args: next }).catch((err: unknown) => $.ui.toast(`Model not changed: ${String(err)}`))
+  $.ui.invalidate('ui.render')
+}
+
+const COMPACT_WINDOWS: readonly [number, string][] = [
+  [200_000, '200k'],
+  [400_000, '400k'],
+  [600_000, '600k'],
+  [800_000, '800k'],
+  [1_000_000, '1m'],
+]
+
+// A click on the context runs /autocompact with the next window, saved for the model like the typed command.
+// The command refuses while CLAUDE_CODE_AUTO_COMPACT_WINDOW is set, so a click on a session that has it unsets it first.
+async function cycleCompact($: EngineInterface, now: number) {
+  const [, arg] = COMPACT_WINDOWS.find(([size]) => size > now) ?? COMPACT_WINDOWS[0] ?? [0, '400k']
+  await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', undefined)
+  await $.command.run({ command: 'autocompact', args: arg }).catch((err: unknown) => $.ui.toast(`Auto-compact not changed: ${String(err)}`))
+  $.ui.invalidate('ui.render')
+}
+
+// A click on the effort runs /effort with the next level and draws it at once: the band otherwise
+// shows the last request's effort until the next one is sent.
+async function cycleEffort($: EngineInterface, now: string | undefined) {
+  const at = now === undefined ? -1 : EFFORTS.indexOf(now)
+  const next = EFFORTS[(at + 1) % EFFORTS.length] ?? 'high'
+  await update($, lastEffort, () => next)
+  $.ui.invalidate('ui.render')
+  await $.command.run({ command: 'effort', args: next }).catch((err: unknown) => $.ui.toast(`Effort not changed: ${String(err)}`))
 }
 
 type Site = RenderInput<'AbovePrompt'> | RenderInput<'Pane'> | RenderInput<'PromptHint'>
@@ -160,11 +210,12 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
   const now = await $.clock.now()
   const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
   // The context counts toward the auto-compact window when it sits inside the model's window, as /context does.
+  // Past it (a smaller window just chosen) the figure reads 209k/200k with a full red bar: the next prompt compacts.
   const compact = usage?.context.breakdown?.rawMaxTokens ?? Number(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined))
   const ctxWindow = usage?.context.window
   const ctxUsed = usage?.context.tokens
   const ctxLimit =
-    ctxWindow && ctxUsed !== undefined && compact > 0 && compact < ctxWindow && ctxUsed <= compact ? compact : ctxWindow
+    ctxWindow && compact > 0 && compact < ctxWindow ? compact : ctxWindow
   // The state holds this session's figures; the store what the last turn left, for a fresh session.
   const seen = readSeen(await $.store.get('seen').catch(() => undefined))
   const own = await read($, last)
@@ -176,9 +227,13 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
   const effortLevel = await effortOf($, await read($, lastEffort), l?.effort)
 
   const pc = usage?.promptCache
+  // The cache is the last request's model's: another model, chosen but not yet sent to, starts cold.
+  const sentModel = own?.model ?? l?.model
+  // The gateway names a request's model "system.ai.claude-opus-5-5", the session "claude-opus-5-5".
+  const isOtherModel = sentModel !== undefined && !!modelId && !sameModel(sentModel, modelId)
   const cache = cacheView(
     {
-      isWarm: pc?.isWarm ?? false,
+      isWarm: (pc?.isWarm ?? false) && !isOtherModel,
       expiresAt: pc?.expiresAt,
       ttl: pc?.ttl ?? l?.ttl ?? '1h',
       ctxTokens: usage?.context.tokens ?? own?.ctx ?? 0,
@@ -201,31 +256,62 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
 
   // A figure and a bar in one level colour, as the context draws it: the desktop a thin rounded bar,
   // the terminal solid runs of spaces.
-  const meter = (emoji: string, label: string, share: number, alt: string) => {
-    const cellCount = e.surface === 'terminal' ? BAR : BAR_DESKTOP
+  // With `click`, only the figure is the button, so the highlight sits on it alone.
+  const meter = (emoji: string, label: string, share: number, alt: string, click?: { key: string; label: string; run: () => unknown }, tint?: string, barCells?: number) => {
+    const cellCount = barCells ?? (e.surface === 'terminal' ? BAR : BAR_DESKTOP)
     const filled = Math.min(cellCount, Math.round(share * cellCount))
     const on = Array.from({ length: cellCount }, (_, i) => i < filled)
-    const color = levelColor(share)
+    const color = tint ?? levelColor(share)
+    const figure = <Text size={size} color={color}>{label}</Text>
+    const bar =
+      Svg && e.surface === 'desktop'
+        ? [<Svg key="bar" source={barSvg(on, color)} alt={alt} width={cellCount * CELL_PX} />]
+        : barRuns(e.surface, on, color).map((run, i) => (
+            <Text size={size} key={`${alt}-bar-${i}`} color={run.color} backgroundColor={run.backgroundColor} dimColor={run.dim}>
+              {run.text}
+            </Text>
+          ))
+    if (click !== undefined && isLive) {
+      return (
+        <Box flexDirection="row">
+          <Text size={size}>{emoji} </Text>
+          {press(click.key, click.label, click.run, figure)}
+          <Text size={size}> </Text>
+          {bar}
+        </Box>
+      )
+    }
     if (Svg && e.surface === 'desktop') {
       return (
         <Box>
           <Text size={size} wrap="truncate-end">
-            {emoji} <Text size={size} color={color}>{label}</Text>{' '}
+            {emoji} {figure}{' '}
           </Text>
-          <Svg source={barSvg(on, color)} alt={alt} />
+          {bar}
         </Box>
       )
     }
     return (
       <Text size={size} wrap="truncate-end">
-        {emoji}{' '}
-        <Text size={size} color={color}>{label}</Text>{' '}
-        {barRuns(e.surface, on, color).map((run, i) => (
-          <Text size={size} key={`${alt}-bar-${i}`} color={run.color} backgroundColor={run.backgroundColor} dimColor={run.dim}>
-            {run.text}
-          </Text>
-        ))}
+        {emoji} {figure}{' '}
+        {bar}
       </Text>
+    )
+  }
+
+  // The plan line: a running plan, and a finished one for 5 minutes; nothing otherwise.
+  // With `sample`, the settings pane's preview, a plan drawn as the band draws one.
+  const planLine = async (sample?: { done: number; total: number; step?: string; at: number }) => {
+    const plan = sample ?? (await read($, mainPlan))
+    if (plan === null || plan.total <= 0) return null
+    if (now - plan.at > (plan.done >= plan.total ? PLAN_DONE_MS : PLAN_STALE_MS)) return null
+    // A bar twice the others' length, the step one space after it; the step is what gets cut.
+    const bar = meter('📋', `${Math.min(plan.done, plan.total)}/${plan.total}`, Math.min(1, plan.done / plan.total), 'plan', undefined, pal().saved, 2 * (e.surface === 'terminal' ? BAR : BAR_DESKTOP))
+    return (
+      <Box flexDirection="row" justifyContent="flex-start" gap={0} width={cap}>
+        {bar}
+        <Text size={size} wrap="truncate-end">{plan.step ? ` ${plan.step}` : ''}</Text>
+      </Box>
     )
   }
 
@@ -251,7 +337,11 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
       }
       case 'ctx': {
         if (ctxUsed === undefined || !ctxLimit) return null
-        return meter('🧠', `${k(ctxUsed)}/${k(ctxLimit)}`, ctxUsed / ctxLimit, 'context')
+        return meter('🧠', `${k(ctxUsed)}/${k(ctxLimit)}`, ctxUsed / ctxLimit, 'context', {
+          key: 'ctx',
+          label: 'Next auto-compact window',
+          run: () => cycleCompact($, compact),
+        })
       }
       case 'model': {
         if (!modelId) return null
@@ -259,16 +349,20 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
         const eff = effortLabel(effortLevel, false)
         // "Sonnet 5.5 High" gives up its effort a letter at a time, then the model's own letters.
         const [name, effort] = fitPair(m.name, eff.text, cap - cells('✨ '))
+        const nameBody = <Text size={size} color={m.color}>{name}</Text>
+        const effortBody =
+          effort === '' ? null : (
+            <Text size={size} color={eff.color} bold={eff.bold}>
+              {effort}
+            </Text>
+          )
         return (
-          <Text size={size} wrap="truncate-end">
-            ✨ <Text size={size} color={m.color}>{name}</Text>
-            {effort === '' ? null : (
-              <Text size={size} color={eff.color} bold={eff.bold}>
-                {' '}
-                {effort}
-              </Text>
-            )}
-          </Text>
+          <Box flexDirection="row">
+            <Text size={size}>✨ </Text>
+            {press('model', 'Next model', () => cycleModel($, modelId), nameBody)}
+            {effortBody === null ? null : <Text size={size}> </Text>}
+            {effortBody === null ? null : press('effort', 'Next effort', () => cycleEffort($, effortLevel), effortBody)}
+          </Box>
         )
       }
       case 'agents': {
@@ -354,17 +448,22 @@ export async function bandWidgets($: EngineInterface, e: Site, isLive: boolean) 
         return isLive ? weekly($, e, meter) : meter('📅', 'Fri 16:00 42%', 0.42, 'weekly limit')
     }
   }
-  return { widget, press }
+  return { widget, press, planLine }
 }
 
 export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt'> | RenderInput<'PromptHint'>) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const settings = normalizeSettings(await $.store.get('settings').catch(() => undefined))
   await applyAppearance($, settings.appearance)
-  const { widget, press } = await bandWidgets($, e, true)
+  const { widget, press, planLine } = await bandWidgets($, e, true)
 
   const layout = bandLines(settings)
   const rows = []
+  // The plan is a line of its own on top, whatever the layout.
+  if (settings.plan) {
+    const plan = await planLine()
+    if (plan !== null) rows.push(<Box key="plan-row">{plan}</Box>)
+  }
   if ((await read($, hintShown)) && !layout.flat().includes('hint')) {
     const hint = await widget('hint')
     if (hint !== null) rows.push(<Box key="hint-row">{hint}</Box>)
@@ -399,8 +498,9 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
   }
   if (rows.length === 0) return <Box />
 
+  // The desktop band already sits in the app's own panel, so it draws no frame of its own.
   return (
-    <Box flexDirection="column" paddingX={1} {...frame(e.surface)}>
+    <Box flexDirection="column" {...(e.surface === 'desktop' ? { mono: true } : { paddingX: 1, ...frame(e.surface) })}>
       {rows}
     </Box>
   )

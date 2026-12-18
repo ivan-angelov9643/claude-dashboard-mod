@@ -7,17 +7,18 @@ import type { AlertKind, Settings, WidgetId, Way } from '../lib/settings'
 import { sampleAgentCard } from './agents-pane'
 import { bandWidgets, sepOf } from './band'
 import { sampleOf, segmentsOf } from './chip-segments'
+import type { PaneId } from './chip-segments'
 import type { Segment } from './chip-segments'
 import { cells, effortLabel, k, mmss, modelLabel, usd } from '../lib/format'
 import { pal } from '../lib/palette'
 import { accent, barColor, barRuns, barSvg, frame } from './look'
 
-const tabAtom = atom({ plugin: 'usage-dashboard', key: 'settingsTab' } as const, 'band')
-const pickedAtom = atom({ plugin: 'usage-dashboard', key: 'pickedWidget' } as const, null)
+const tabAtom = atom({ plugin: 'dashboard', key: 'settingsTab' } as const, 'band')
+const pickedAtom = atom({ plugin: 'dashboard', key: 'pickedWidget' } as const, null)
 // The settings being edited, null until a first change. Only Save writes them to the store, so the
 // band keeps the saved ones until then.
-const pickedFieldAtom = atom({ plugin: 'usage-dashboard', key: 'pickedField' } as const, null)
-const draftAtom = atom({ plugin: 'usage-dashboard', key: 'settingsDraft' } as const, null)
+const pickedFieldAtom = atom({ plugin: 'dashboard', key: 'pickedField' } as const, null)
+const draftAtom = atom({ plugin: 'dashboard', key: 'settingsDraft' } as const, null)
 
 const PANE = 'dashboard-settings'
 
@@ -35,27 +36,28 @@ const PRESET_CHIPS = [
 ] as const
 
 // The chip's caption, and what the widget shows, for the line under the chips.
-const WIDGETS: [WidgetId, string, string][] = [
-  ['cacheTimer', 'Cache timer', 'Time left before the prompt cache expires. While it is warm the next prompt is cheap; cold means the next one pays full price.'],
-  ['cachePrice', 'Cache price', 'What the next prompt costs now (USD), and what it would cost with a warm cache. Hidden until there is a conversation.'],
-  ['ctx', 'Context', 'Tokens in the context window out of its size, with a bar that turns yellow, then red, as it fills. Hidden until the window is known.'],
-  ['model', 'Model', 'The model in use and its reasoning effort (low to max); the last effort seen when this session reports none.'],
-  ['agents', 'Agents', 'Sub-agents of this session: running, done and failed counts, their cost (USD) and tokens. A dim zero count when there are none; click it for the agents pane.'],
-  ['lastPrompt', 'Last prompt', 'The last prompt: steps taken, output tokens, tool-result tokens and its cost (USD). Hidden before the first prompt ends.'],
-  ['project', 'Project', 'The name of the project folder, as a link that opens it. Hidden when the session has no folder.'],
-  ['hint', 'Session cost', 'What this session has cost so far (USD) and what the prompt cache saved. Hidden until the session reports a cost.'],
-  ['weekly', 'Weekly', 'How much of the weekly usage limit is used, as a bar. Hidden when the account reports no weekly limit.'],
-  ['dayCost', 'Day cost', 'What the AI gateway has billed today across all your sessions, against the daily cap as a bar, like the context. Hidden unless ANTHROPIC_BASE_URL points at the gateway.'],
+const WIDGETS: [PaneId, string, string][] = [
+  ['cacheTimer', 'Cache timer', 'Time left on the prompt cache. Warm: the next prompt is cheap. Cold: full price. Click: session cost line.'],
+  ['cachePrice', 'Cache price', 'Next prompt cost, then with a warm cache. Click: session cost line.'],
+  ['ctx', 'Context', 'Context tokens out of the auto-compact window, as a bar (yellow, then red). Click: next window, 200k to 1M. Past it, the next prompt compacts.'],
+  ['model', 'Model', 'Model and effort. Click the model: next one (Sonnet, Opus, Haiku). Click the effort: next level, low to max.'],
+  ['agents', 'Agents', 'Subagents: ▶ running, ! need you, ✓ done, ✗ failed, with cost and tokens. Click: agents pane.'],
+  ['lastPrompt', 'Last prompt', 'Last prompt: 🔁 steps, 💬 output tokens, 🔧 tool-result tokens, 💵 cost.'],
+  ['project', 'Project', 'Project folder name. Click (terminal): open the folder.'],
+  ['hint', 'Session cost', 'Session cost and what the cache saved.'],
+  ['weekly', 'Weekly', 'Weekly limit used: reset day and time, percent, bar. Hidden without a limit.'],
+  ['dayCost', 'Day cost', 'Gateway spend today against the daily cap, as a bar. Gateway only.'],
+  ['plan', 'Plan bar', 'Plan progress on its own line above the band: n/m, bar, current step. Shows while the chat runs a plan, stays 5 min after it ends, and a new prompt clears it. Fixed place: on/off only.'],
 ]
 
 // The chip's caption, and what the field shows on an agent's card.
 const ROW_FIELDS: [keyof Settings['rowFields'], string, string][] = [
-  ['model', 'Model', 'The model that runs the agent (Opus, Sonnet, Haiku), in its own colour.'],
-  ['effort', 'Effort', 'How hard the model thinks for the agent, from Low to Max, as its last request carried it. Hidden while the agent has none.'],
-  ['progress', 'Progress', 'A bar of the agent\'s steps: its plan\'s share when it reports one, a moving sweep while it works without, full once it ends.'],
-  ['tokens', 'Tokens', 'The output tokens the agent has written so far, like 12k.'],
-  ['cost', 'Cost', 'What the agent has cost so far, in USD.'],
-  ['elapsed', 'Time', 'How long the agent has been running, or ran in all once it ended, as m:ss, top right of its card.'],
+  ['model', 'Model', 'Agent model, in its colour.'],
+  ['effort', 'Effort', 'Agent effort, low to max, from its last request.'],
+  ['progress', 'Progress', 'Step bar: the plan\'s share if reported, a sweep while it works, full when done.'],
+  ['tokens', 'Tokens', 'Output tokens written, like 12k.'],
+  ['cost', 'Cost', 'Cost so far, USD.'],
+  ['elapsed', 'Time', 'Run time, m:ss, top right of the card.'],
 ]
 
 const ALERTS: [AlertKind, string][] = [
@@ -68,8 +70,8 @@ const ALERTS: [AlertKind, string][] = [
   ['stopped', '⏹️ Stopped'],
 ]
 
-const nameOf = (id: WidgetId) => WIDGETS.find(([w]) => w === id)?.[1] ?? id
-const helpOf = (id: WidgetId) => WIDGETS.find(([w]) => w === id)?.[2] ?? ''
+const nameOf = (id: PaneId) => WIDGETS.find(([w]) => w === id)?.[1] ?? id
+const helpOf = (id: PaneId) => WIDGETS.find(([w]) => w === id)?.[2] ?? ''
 const fieldOf = (id: unknown) => ROW_FIELDS.find(([f]) => f === id)?.[0]
 const FIELD_IDS: string[] = ROW_FIELDS.map(([f]) => f)
 
@@ -118,6 +120,9 @@ async function toggleField($: EngineInterface, id: string) {
   if (field) await editDraft($, s => ({ ...s, rowFields: { ...s.rowFields, [field]: !s.rowFields[field] } }))
 }
 
+// What each option's region (settings-option.tsx) runs when pressed, by its element key; redrawn with the pane.
+const optionHandlers = new Map<string, () => unknown>()
+
 // What a chip (settings-chip.tsx) posts: a click on it, or a key while it holds them.
 export async function onSettingsMessage($: EngineInterface, e: { requestId: string; element?: string; data?: unknown }) {
   if (e.requestId !== PANE) return
@@ -139,9 +144,15 @@ export async function onSettingsMessage($: EngineInterface, e: { requestId: stri
     }
     return
   }
+  if (type === 'press' && e.element !== undefined) return void optionHandlers.get(e.element)?.()
   const id = WIDGETS.find(([w]) => w === widget)?.[0]
   if (id === undefined) return
   await update($, pickedAtom, () => id)
+  // The plan bar has a switch and no place: the arrows do nothing to it.
+  if (id === 'plan') {
+    if (type === 'toggle') await editDraft($, s => ({ ...s, plan: !s.plan }))
+    return
+  }
   if (type === 'step' && (way === 'up' || way === 'down' || way === 'left' || way === 'right')) await moveBy($, id, way)
   else if (type === 'toggle') await moveBy($, id, 'toggle')
 }
@@ -160,18 +171,24 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   const isDirty = !isSame(settings, await savedSettings($))
   const tab = await read($, tabAtom)
   const picked = await read($, pickedAtom)
-  const { widget } = await bandWidgets($, e, false)
+  const { widget, planLine } = await bandWidgets($, e, false)
   const edit = (change: (s: Settings) => Settings) => () => void editDraft($, change)
 
   // One of a set, or a toggle: the label in the accent when on, a check `[x]` only for toggles.
   // Options are never dim: dim is for captions.
-  const choice = (key: string, label: string, isOn: boolean, onPress: () => unknown, isCheck = false) => (
+  const choice = (key: string, label: string, isOn: boolean, onPress: () => unknown, isCheck = false) => {
+    if (Client) {
+      optionHandlers.set(`o-${key}`, onPress)
+      return <Client key={`o-${key}`} module="./settings-option.tsx" props={{ label, isOn, isCheck, color: accent() }} />
+    }
+    return (
       <Button key={key} plain label={label} onPress={onPress}>
         <Text color={isOn ? accent() : undefined} bold={isOn}>
           {isCheck ? `${isOn ? '[x]' : '[ ]'} ${label}` : label}
         </Text>
       </Button>
-  )
+    )
+  }
   // A caption, then the options of one set, on a row.
   const optionRow = (key: string, caption: string, options: JSX.Element[]) => (
     <Box key={key} columnGap={2} flexWrap="wrap">
@@ -192,7 +209,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   )
 
   const layout = layoutOf(settings)
-  const isOnNow = (id: WidgetId) => layout.some(row => row.some(slot => slot.id === id && slot.on))
+  const isOnNow = (id: PaneId) => (id === 'plan' ? settings.plan : layout.some(row => row.some(slot => slot.id === id && slot.on)))
 
   // A widget's runs as one Text: off is struck through and plain, a sample dim, a real figure as the band draws it.
   const drawn = (key: string, segments: Segment[], isOn: boolean, isSample: boolean) => (
@@ -217,10 +234,11 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
     Math.max(cells(`▸ ${title.toUpperCase()}`), cells(segments.map(seg => seg.text).join(''))) + 2
 
   // A chip draws the widget as the band does now, or a sample of it while it has nothing to show.
-  const chip = async (id: WidgetId) => {
+  const chip = async (id: PaneId) => {
     const isOn = isOnNow(id)
     const isPicked = picked === id
-    const live = await widget(id)
+    // The plan bar is drawn from its sample: it exists only while the chat runs a plan.
+    const live = id === 'plan' ? null : await widget(id)
     const isSample = live === null
     const segments = isSample ? sampleOf(id, e.surface) : segmentsOf(live)
     const title = nameOf(id)
@@ -294,8 +312,15 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   )
 
   // Without regions the chips are plain buttons and take no keys: these move the picked one.
-  const moves = (id: WidgetId) => {
-    const step = (way: Way | 'toggle') => () => void moveBy($, id, way)
+  const moves = (id: PaneId) => {
+    const step = (way: Way | 'toggle') => () => (id === 'plan' ? void editDraft($, s => ({ ...s, plan: !s.plan })) : void moveBy($, id, way))
+    if (id === 'plan') {
+      return (
+        <Box key="moves" gap={1} flexWrap="wrap">
+          <Button key="mv-toggle" label="On/off" onPress={step('toggle')} />
+        </Box>
+      )
+    }
     return (
       <Box key="moves" gap={1} flexWrap="wrap">
         <Button key="mv-left" label="←" onPress={step('left')} />
@@ -307,12 +332,16 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
     )
   }
 
-  const pickedId = WIDGETS.some(([id]) => id === picked) ? (picked as WidgetId) : null
+  const pickedId = WIDGETS.some(([id]) => id === picked) ? (picked as PaneId) : null
 
   // The band as it will look once saved, in the band's own box: the lines that are on, a widget with nothing
   // to show yet drawn as a dim sample.
   const preview = async () => {
     const lines = []
+    if (settings.plan) {
+      const plan = await planLine({ done: 3, total: 5, step: 'Reading code', at: await $.clock.now() })
+      if (plan !== null) lines.push(<Box key="pv-plan">{plan}</Box>)
+    }
     for (const [i, row] of bandLines(settings).entries()) {
       const shown = []
       for (const id of row) shown.push((await widget(id)) ?? drawn(`pv-${id}`, sampleOf(id, e.surface), true, true))
@@ -343,24 +372,23 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
               `preset-${id}`,
               label,
               settings.preset === id,
-              // Custom starts from what is shown; a preset brings its own lines and its own on and off.
-              edit(s => ({
-                ...s,
-                preset: id,
-                ...(id === 'custom' ? { custom: layoutOf(s).map(row => row.map(slot => ({ ...slot }))) } : {}),
-              })),
+              // Custom brings back the layout last saved as custom; moving or switching a widget makes a new one.
+              edit(s => ({ ...s, preset: id })),
             ),
           ),
         ],
+        // The two surface-only rows: the theme is the desktop app's, the position the terminal's.
+        ...(isDesktop ? [
         [
           'appearance',
-          'COLOURS',
+          'THEME',
           [
             choice('appearance-auto', 'Match Claude Code', settings.appearance === 'auto', edit(s => ({ ...s, appearance: 'auto' }))),
             choice('appearance-dark', 'Dark', settings.appearance === 'dark', edit(s => ({ ...s, appearance: 'dark' }))),
             choice('appearance-light', 'Light', settings.appearance === 'light', edit(s => ({ ...s, appearance: 'light' }))),
           ],
         ],
+        ] as [string, string, JSX.Element[]][] : []),
         ...(isDesktop ? [] : [
         [
           'position',
@@ -372,10 +400,13 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
         ],
         ] as [string, string, JSX.Element[]][]),
       ])}
+      <Box key="plan-frame" borderStyle="round" borderColor={pal().edge}>
+        {await chip('plan')}
+      </Box>
       {await board()}
     </Box>,
     section('keys', [
-      Client ? legend : pickedId === null ? null : moves(pickedId),
+      Client ? (pickedId === 'plan' ? legendOf([['Space', 'On/off']]) : legend) : pickedId === null ? null : moves(pickedId),
       describe(pickedId === null ? null : nameOf(pickedId), pickedId === null ? '' : helpOf(pickedId)),
     ]),
     section('preview-section', [await preview()]),
@@ -492,7 +523,7 @@ export async function renderSettingsPane($: EngineInterface, e: RenderInput<'Pan
   // The pointer lights the word, not the cap; a click keeps nothing.
   const LIT = { backgroundColor: pal().accent, color: pal().onAccent, dimColor: false }
   const keyCap = (key: string, keys: string, what: string, onPress: () => void) => (
-    <Button key={key} label={what} plain onPress={onPress}>
+    <Button key={key} label={what} plain hotkey={keys.toLowerCase()} onPress={onPress}>
       <Box key={`${key}-box`} gap={1}>
         <Text backgroundColor={pal().keycap} color={pal().keycapText} bold>{` ${keys} `}</Text>
         <Text dimColor hover={LIT}>{what}</Text>

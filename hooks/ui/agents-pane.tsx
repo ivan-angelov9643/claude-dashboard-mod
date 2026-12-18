@@ -13,8 +13,8 @@ import type { Settings } from '../lib/settings'
 import { accent, barColor, barRuns, barSvg, frame, stateEmoji, tally } from './look'
 
 // The same keys register.tsx writes.
-const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
-const prompts = atom({ plugin: 'usage-dashboard', key: 'prompts' } as const, {})
+const agents = atom({ plugin: 'dashboard', key: 'agents' } as const, {})
+const prompts = atom({ plugin: 'dashboard', key: 'prompts' } as const, {})
 
 const FILTERS = [
   ['all', 'All'],

@@ -8,6 +8,9 @@ export type Segment = { text: string; color?: string; backgroundColor?: string; 
 
 type Style = Omit<Segment, 'text'>
 
+// What a chip of the pane stands for: a widget of the band, or the plan bar, which has a frame and a switch but no place.
+export type PaneId = WidgetId | 'plan'
+
 // The runs of a widget's drawing: its text, and the colour, bold and dim of each Text around it.
 export function segmentsOf(node: unknown, inherit: Style = {}): Segment[] {
   if (node === null || node === undefined || typeof node === 'boolean') return []
@@ -33,7 +36,7 @@ const dot: Segment = { text: ' · ', dim: true }
 
 // What a widget with nothing to show right now would look like: a plausible figure in its own
 // colours, so the pane can show the user what switching it on does.
-export function sampleOf(id: WidgetId, surface: string): Segment[] {
+export function sampleOf(id: PaneId, surface: string): Segment[] {
   switch (id) {
     case 'cacheTimer':
       return [{ text: '🧊 cold', color: pal().cold }]
@@ -101,6 +104,25 @@ export function sampleOf(id: WidgetId, surface: string): Segment[] {
           ...(run.color ? { color: run.color } : {}),
           ...(run.backgroundColor ? { backgroundColor: run.backgroundColor } : {}),
         })),
+      ]
+    }
+    case 'plan': {
+      const cellCount = surface === 'terminal' ? 6 : 10
+      const bar = barRuns(
+        surface,
+        Array.from({ length: cellCount }, (_, i) => i < Math.round(0.6 * cellCount)),
+        pal().saved,
+      )
+      // A chip draws no Svg: on the desktop the bar is left out, as the context's and the day cost's are.
+      return [
+        { text: '📋 ' },
+        { text: '3/5', color: pal().saved },
+        ...(surface === 'desktop' ? [] : [{ text: ' ' }, ...bar.map(run => ({
+          text: run.text,
+          ...(run.color ? { color: run.color } : {}),
+          ...(run.backgroundColor ? { backgroundColor: run.backgroundColor } : {}),
+        }))]),
+        { text: '  Reading code' },
       ]
     }
     case 'weekly': {

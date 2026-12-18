@@ -17,14 +17,14 @@ const NOW = 1_000_000
 const SURFACES = ['terminal', 'desktop'] as const
 
 const BAND = {
-  plugin: 'usage-dashboard',
+  plugin: 'dashboard',
   component: 'AbovePrompt',
   requestId: 'band',
   props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 const pane = (requestId: string, bodyColumns: number) =>
   ({
-    plugin: 'usage-dashboard',
+    plugin: 'dashboard',
     component: 'Pane',
     requestId,
     props: { title: requestId, isFocused: false, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
@@ -149,12 +149,13 @@ test('on Auto a change of Claude Code\'s theme redraws the app', async ($, on) =
 test('the settings pane previews the chosen colours before Save, and Save keeps them', async ($, on) => {
   const stored: Record<string, unknown> = {}
   world(on, undefined, { position: 'above', appearance: 'dark' }, undefined, { stored })
-  for (const surface of SURFACES) {
+  // The theme row is the desktop app's alone.
+  for (const surface of ['desktop'] as const) {
     delete stored.settings
     const ui = await ($.ui.mount as Mount)({ ...pane('dashboard-settings', 70), surface })
     expect(hexesIn(await ui.drawn()).every(h => allowed('dark').has(h))).toBe(true)
     const press = (u: unknown, key: string) => (u as { press: (q: { key: string }) => Promise<void> }).press({ key })
-    await press(ui, 'appearance-light')
+    await (ui as unknown as { pointer: (q: object) => Promise<void> }).pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'o-appearance-light' })
     // The draft alone: nothing is saved, and the pane already draws in the light colours.
     expect(stored.settings).toBeUndefined()
     const drawn = hexesIn(await ui.drawn())

@@ -82,7 +82,7 @@ export type AgentRec = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'usage-dashboard': {
+    'dashboard': {
       last: Last | null
       turn: Turn | null
       /** The previous prompt's turn, drawn until the next prompt takes its first step. */
@@ -118,6 +118,8 @@ declare module 'claude-code' {
       prompts: Record<string, { text: string; at: number }>
       /** The AI gateway's spend today (usd, null when it did not answer) with its daily cap, and when it was asked (ms); drawing asks again after a minute. */
       dayCost: { at: number; usd: number | null; capUsd?: number } | null
+      /** The plan the main chat reported with agent_progress, and when; the band's plan bar reads it. */
+      mainPlan: { done: number; total: number; step?: string; at: number } | null
     }
   }
 }

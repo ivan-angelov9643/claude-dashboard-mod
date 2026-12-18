@@ -13,20 +13,21 @@ import { renderAgentsPane } from './ui/agents-pane'
 import { dayOf, pct, refreshDayCost, renderBand } from './ui/band'
 import { discardDraft, onSettingsMessage, renderSettingsPane } from './ui/settings-pane'
 
-const last = atom({ plugin: 'usage-dashboard', key: 'last' } as const, null)
-const turn = atom({ plugin: 'usage-dashboard', key: 'turn' } as const, null)
-const lastTurn = atom({ plugin: 'usage-dashboard', key: 'lastTurn' } as const, null)
-const tools = atom({ plugin: 'usage-dashboard', key: 'tools' } as const, {})
-const limits = atom({ plugin: 'usage-dashboard', key: 'limits' } as const, null)
-const ledger = atom({ plugin: 'usage-dashboard', key: 'ledger' } as const, null)
-const agents = atom({ plugin: 'usage-dashboard', key: 'agents' } as const, {})
-const agentStates = atom({ plugin: 'usage-dashboard', key: 'agentStates' } as const, {})
-const baseTokens = atom({ plugin: 'usage-dashboard', key: 'baseTokens' } as const, null)
-const cacheSaved = atom({ plugin: 'usage-dashboard', key: 'cacheSaved' } as const, 0)
-const promptCount = atom({ plugin: 'usage-dashboard', key: 'promptCount' } as const, 0)
-const prompts = atom({ plugin: 'usage-dashboard', key: 'prompts' } as const, {})
-const lastEffort = atom({ plugin: 'usage-dashboard', key: 'lastEffort' } as const, null)
-const lastPrune = atom({ plugin: 'usage-dashboard', key: 'lastPrune' } as const, null)
+const last = atom({ plugin: 'dashboard', key: 'last' } as const, null)
+const turn = atom({ plugin: 'dashboard', key: 'turn' } as const, null)
+const lastTurn = atom({ plugin: 'dashboard', key: 'lastTurn' } as const, null)
+const tools = atom({ plugin: 'dashboard', key: 'tools' } as const, {})
+const limits = atom({ plugin: 'dashboard', key: 'limits' } as const, null)
+const ledger = atom({ plugin: 'dashboard', key: 'ledger' } as const, null)
+const agents = atom({ plugin: 'dashboard', key: 'agents' } as const, {})
+const agentStates = atom({ plugin: 'dashboard', key: 'agentStates' } as const, {})
+const baseTokens = atom({ plugin: 'dashboard', key: 'baseTokens' } as const, null)
+const cacheSaved = atom({ plugin: 'dashboard', key: 'cacheSaved' } as const, 0)
+const promptCount = atom({ plugin: 'dashboard', key: 'promptCount' } as const, 0)
+const prompts = atom({ plugin: 'dashboard', key: 'prompts' } as const, {})
+const lastEffort = atom({ plugin: 'dashboard', key: 'lastEffort' } as const, null)
+const mainPlan = atom({ plugin: 'dashboard', key: 'mainPlan' } as const, null)
+const lastPrune = atom({ plugin: 'dashboard', key: 'lastPrune' } as const, null)
 
 // Both come from the plugin's `userConfig` (see plugin.json) when `register` runs.
 // ledgerFile: an absolute path shared by every chat, so the weekly split adds up across
@@ -47,10 +48,11 @@ const summarize = (input: object): string => {
   return key === undefined ? '' : cut(String(fields[key]).replace(/\s+/g, ' ').trim(), 40)
 }
 
-const PROGRESS_TOOL = 'mcp__usage-dashboard__agent_progress'
+const PROGRESS_TOOL = 'mcp__dashboard__agent_progress'
 // Types that finish in a step or two: a plan bar means nothing there.
 const QUICK_TYPES = ['Explore']
 const PROGRESS_NUDGE = `If you work through a plan, call the ${PROGRESS_TOOL} tool after each step with done, total and a short step name.`
+const MAIN_NUDGE = `When you work through a plan of three or more steps, call the ${PROGRESS_TOOL} tool after each step with done, total and a short step name, so the user's dashboard shows a progress bar.`
 
 const loadSettings = async ($: EngineInterface) => normalizeSettings(await $.store.get('settings').catch(() => undefined))
 
@@ -58,10 +60,25 @@ async function isBelow($: EngineInterface, surface: string) {
   return surface === 'terminal' && (await loadSettings($)).position === 'below'
 }
 
-// One toast each, and a single ding however many of them ask for it.
+// A Windows terminal has no clip player of the engine's own, so there the clip goes through PowerShell.
+async function playSound($: EngineInterface, asset: string) {
+  const platform = (await $.session.info().catch(() => undefined))?.platform
+  if (platform === 'windows') {
+    const file = `${$.plugin.root}/${asset}`.replace(/\//g, '\\').replace(/'/g, "''")
+    const ran = await $.process
+      .run(['powershell', '-NoProfile', '-NonInteractive', '-Command', `(New-Object Media.SoundPlayer '${file}').PlaySync()`], { timeoutMs: 8000 })
+      .catch(() => undefined)
+    if (ran?.exitCode === 0) return
+  }
+  await $.audio.play({ asset }).catch(() => undefined)
+}
+
+// One toast each, and a single sound however many of them ask for it: the chat's own reply gets the fuller one.
 const announce = ($: EngineInterface, alerts: Alert[]) => {
   for (const a of alerts) $.ui.toast(a.text)
-  if (alerts.some(a => a.ding)) $.audio.play({ asset: 'assets/ding.wav' }).catch(() => undefined)
+  const rings = alerts.filter(a => a.ding)
+  if (rings.length === 0) return
+  void playSound($, rings.some(a => a.kind === 'reply') ? 'assets/reply.wav' : 'assets/ding.wav')
 }
 
 // The new states are merged, never replaced: the spawn hook may have seeded one meanwhile.
@@ -193,6 +210,17 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // A typed /effort shows in the band at once, not with the next request.
+  on('command.run', { command: 'effort' }, async ($, e, next) => {
+    const level = e.args.trim()
+    if (['low', 'medium', 'high', 'xhigh', 'max'].includes(level)) {
+      await update($, lastEffort, () => level)
+      await $.store.set('lastEffort', level).catch(() => undefined)
+      $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  })
+
   on('command.run', { command: 'weekly' }, async $ => {
     const L = (await loadLedger($)) ?? (await read($, ledger))
     if (!L) return { text: 'No weekly data yet: it fills as you work.' }
@@ -233,7 +261,13 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: PROGRESS_TOOL }, async ($, e) => {
     const agentId = e.agentId
     const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0)
-    if (agentId !== undefined) {
+    if (agentId === undefined) {
+      const total = count(e.total)
+      const step = typeof e.step === 'string' && e.step !== '' ? cut(e.step, 80) : undefined
+      const plan = { done: Math.min(count(e.done), total), total, at: await $.clock.now(), ...(step === undefined ? {} : { step }) }
+      await update($, mainPlan, () => plan)
+      $.ui.invalidate('ui.render')
+    } else {
       const total = count(e.total)
       const plan = {
         done: Math.min(count(e.done), total),
@@ -247,6 +281,8 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     if (!e.isMeta) {
+      // The plan bar shows the plan of the last prompt only.
+      await update($, mainPlan, () => null)
       await cleanUp($).catch(() => undefined)
       const n = await update($, promptCount, c => c + 1)
       const text = cut((e.text.split('\n').find(l => l.trim() !== '') ?? '').replace(/\s+/g, ' ').trim(), 60)
@@ -258,6 +294,14 @@ export const register: Register = (on, options) => {
     if (finished) await update($, lastTurn, () => finished)
     await update($, turn, () => null)
     return next(e)
+  })
+
+  // The main chat is asked for plan reports only while the plan bar is on the band.
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    const { sections } = r
+    if (!(await loadSettings($)).plan) return r
+    return { ...r, sections: [...sections, { id: 'dashboard:plan', text: MAIN_NUDGE, scope: 'session' as const }] }
   })
 
   on('agent.spawn', async ($, e, next) => {

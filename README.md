@@ -1,6 +1,6 @@
-# Claude dashboard
+# Dashboard
 
-A mod for Claude Code that shows what a conversation costs, right above the prompt box. Plugin id: `usage-dashboard`.
+A mod for Claude Code that shows what a conversation costs, right above the prompt box. Plugin id: `dashboard`.
 
 It makes no model calls and spends no tokens: every figure comes from the usage numbers Claude Code already receives.
 
@@ -37,9 +37,9 @@ A ⚙ at the end of the first line opens the layout editor.
 
 **`/dash`** opens the settings: band widgets and their order, the fields shown per agent row, progress scope, and alert toggles.
 
-**Alerts** appear as toasts, with a short ding for the important ones:
+**Alerts** appear as toasts, with a short sound for the important ones (the chat's own reply has a fuller chime, agents a short ding; on Windows they play through PowerShell):
 
-- main chat replied (ding);
+- main chat replied (chime);
 - agent finished or failed (ding);
 - agent needs permission or input (ding; it names the tool that asked);
 - agent stuck: no new step for 90 seconds (no ding);
@@ -50,13 +50,15 @@ Each alert can be turned off in `/dash`.
 
 **Progress**: the mod registers an `agent_progress({ done, total, step })` tool. Each subagent's task prompt asks it to call the tool after every plan step, so the agent's bar shows `n/m`. Without reports, a running agent shows an animated sweep. The progress scope setting can leave out quick agent types such as `Explore`.
 
+The main chat is asked the same, for plans of three or more steps, and the **plan bar** draws them: a line of its own above the band, a third of the width for `📋 n/m` and the bar, the rest for the step. It is off by default; switch it on in the `/dash` Band tab, where it is a chip in a frame of its own (on/off only, it has no place to move). It shows while a plan runs, stays 5 minutes after the last step, and a new prompt clears it; an unfinished plan also leaves 30 minutes after its last report. The request to the chat is only added to the system prompt while the bar is on.
+
 **Stopping**: there is no hard stop yet. The dim **■** button sends the agent a message asking it to stop and report what it has. It is offered for running background agents and teammates. Foreground agents and chat sessions cannot be stopped from the dashboard.
 
-## Colours and the light theme
+## Theme and the light colours
 
 Every colour comes from one file, `hooks/lib/palette.ts`, which holds two sets: **dark** (the original look, and the default) and **light**. The light set keeps each colour's hue and deepens it (Tailwind 600-700 steps) so text reads at 4.5:1 or better on a white page and on the pale glass card, meter fills and borders at 3:1; the card turns near white and the empty bar track a light grey. `hooks/lib/palette.test.ts` checks every pair, and no other source file may hold a colour literal.
 
-**Choosing it**: `/dash`, Band tab, **Colours**: *Match Claude Code* (the default), *Dark* or *Light*. Like the other choices there it is a draft until Save, and the pane draws in the chosen colours at once.
+**Choosing it**: `/dash`, Band tab, **Theme** (desktop app only; the terminal has **Position** instead): *Match Claude Code* (the default), *Dark* or *Light*. Like the other choices there it is a draft until Save, and the pane draws in the chosen colours at once.
 
 - *Match Claude Code* reads the `theme` row of `/config` (at most every 4 seconds while drawing): a name starting `light` (`light`, `light-ansi`, `light-daltonized`) gives the light set, and when the theme changes the app redraws. Anything else is dark, including the `auto` ("match the system") choice if the row reports it as such: the engine has no call that says whether the system is light, so in that case pick *Light* here.
 - Drawing code reads `pal()` from `hooks/lib/palette.ts`; `applyAppearance()` in `hooks/lib/appearance.ts` sets it at the start of each render (band, agents pane, settings pane).
@@ -74,7 +76,7 @@ Every colour comes from one file, `hooks/lib/palette.ts`, which holds two sets: 
 Install it like any mod from a GitHub repository:
 
 ```
-/plugin install usage-dashboard --marketplace ivan-angelov9643/claude-dashboard-mod
+/plugin install dashboard --marketplace ivan-angelov9643/claude-dashboard-mod
 ```
 
 (This needs a `.claude-plugin/marketplace.json`, which this repo does not have yet: see [ROADMAP.md](ROADMAP.md).) To try it from a checkout, start Claude Code with `--plugin-dir <this folder>`.

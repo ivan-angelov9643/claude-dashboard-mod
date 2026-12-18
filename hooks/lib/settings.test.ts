@@ -53,18 +53,23 @@ test('moveWidget swaps within the line and stops at its edge', () => {
   expect(moveWidget(DEFAULTS, 'cacheTimer', 'up')).toBe(DEFAULTS)
 })
 
-test('moveWidget swaps with the widget at the same place of the line above or below', () => {
+test('up and down move a widget to the line above or below and swap nothing', () => {
   const down = moveWidget(DEFAULTS, 'cachePrice', 'down')
   expect(ids(layoutOf(down))).toEqual([
-    ['cacheTimer', 'hint', 'ctx', 'model'],
-    ['agents', 'cachePrice', 'weekly', 'dayCost'],
+    ['cacheTimer', 'ctx', 'model'],
+    ['agents', 'cachePrice', 'hint', 'weekly', 'dayCost'],
     ['lastPrompt', 'project'],
   ])
-  // The switch travels with the widget: hint is off, cachePrice stays on.
-  expect(flags(layoutOf(down))).toEqual([[1, 0, 1, 1], [1, 1, 0, 1], [1, 1]])
-  // A shorter line takes the widget at its last place.
-  expect(ids(layoutOf(moveWidget(DEFAULTS, 'weekly', 'down')))[2]).toEqual(['lastPrompt', 'weekly'])
-  expect(ids(layoutOf(moveWidget(DEFAULTS, 'agents', 'up')))).toEqual(ids(PRESETS.full).map((row, i) => (i === 0 ? ['agents', 'cachePrice', 'ctx', 'model'] : i === 1 ? ['cacheTimer', 'hint', 'weekly', 'dayCost'] : row)))
+  // The switch travels with the widget: cachePrice stays on, and no other widget changes its own.
+  expect(flags(layoutOf(down))).toEqual([[1, 1, 1], [1, 1, 0, 0, 1], [1, 1]])
+  // The same place of the new line, or the end of a shorter one.
+  expect(ids(layoutOf(moveWidget(DEFAULTS, 'weekly', 'down')))[2]).toEqual(['lastPrompt', 'project', 'weekly'])
+  expect(ids(layoutOf(moveWidget(DEFAULTS, 'dayCost', 'down')))[2]).toEqual(['lastPrompt', 'project', 'dayCost'])
+  expect(ids(layoutOf(moveWidget(DEFAULTS, 'agents', 'up')))).toEqual([
+    ['agents', 'cacheTimer', 'cachePrice', 'ctx', 'model'],
+    ['hint', 'weekly', 'dayCost'],
+    ['lastPrompt', 'project'],
+  ])
   expect(ids(layoutOf(moveWidget(DEFAULTS, 'cacheTimer', 'up')))).toEqual(ids(PRESETS.full))
   expect(ids(layoutOf(moveWidget(DEFAULTS, 'project', 'down')))).toEqual(ids(PRESETS.full))
 })
@@ -114,4 +119,14 @@ test('the terminal band is under the prompt unless the stored position says abov
   expect(normalizeSettings(undefined).position).toBe('below')
   expect(normalizeSettings({ position: 'above' }).position).toBe('above')
   expect(normalizeSettings({ position: 'sideways' }).position).toBe('below')
+})
+
+test('the plan line is off by default, kept when stored, and has no place in the layout', () => {
+  expect(DEFAULTS.plan).toBe(false)
+  expect(normalizeSettings(undefined).plan).toBe(false)
+  expect(normalizeSettings({ plan: true }).plan).toBe(true)
+  expect(normalizeSettings({ plan: 'yes' }).plan).toBe(false)
+  expect(WIDGET_IDS as readonly string[]).not.toContain('plan')
+  // An older custom layout that held it as a widget drops it.
+  expect(normalizeSettings({ custom: [['ctx', 'plan']] }).custom.flat().map(slot => slot.id)).not.toContain('plan')
 })
