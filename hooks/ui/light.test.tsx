@@ -61,7 +61,7 @@ let tick = NOW
 type Spy = { stored?: Record<string, unknown>; invalidated?: unknown[] }
 const world = (on: On, held: Held | undefined, settings: object = { position: 'above' }, theme?: string | (() => string), spy: Spy = {}) => {
   on('clock.now', () => ({ value: (tick += 10_000) }))
-  on('config.list', () => ({ value: theme === undefined ? [] : [{ key: 'theme', value: typeof theme === 'function' ? theme() : theme }] }))
+  on('config.list', () => ({ value: theme === undefined ? [] : [{ key: 'theme', label: 'Theme', kind: 'text' as const, value: typeof theme === 'function' ? theme() : theme, provider: { plugin: 'engine', tier: 'user' as const }, isLocked: false }] }))
   on('ui.invalidate', (_, e) => {
     spy.invalidated?.push(e)
     return { value: undefined }
@@ -71,8 +71,9 @@ const world = (on: On, held: Held | undefined, settings: object = { position: 'a
   if (held) on('state.get', (_, e) => ({ value: { value: held[e.key], version: versions[e.key] ?? 0 } }))
   if (held) on('state.set', (_, e) => {
     held[e.key] = e.value
-    versions[e.key] = (versions[e.key] ?? 0) + 1
-    return { value: { isSet: true, version: versions[e.key] } }
+    const version = (versions[e.key] ?? 0) + 1
+    versions[e.key] = version
+    return { value: { isSet: true as const, version } }
   })
   on('store.get', (_, e) => ({ value: e.key === 'settings' ? settings : undefined }))
   on('store.set', (_, e) => {
